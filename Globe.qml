@@ -504,31 +504,12 @@ Item {
     var globeRadius = radius()
     if (!isFinite(globeRadius) || globeRadius <= 0) return
 
+    // Background and the shaded sphere live on sphereCanvas, which only
+    // repaints on size, zoom or colour changes, not on every rotation.
     ctx.reset()
-    ctx.fillStyle = backgroundColor
-    ctx.fillRect(0, 0, globeCanvas.width, globeCanvas.height)
-
-    // Rebuild the sphere gradient only when its geometry or colour changes.
-    var gradientKey = centreX + "," + centreY + "," + globeRadius + "," + sphereColor
-    if (!sphereGradient || sphereGradientKey !== gradientKey) {
-      sphereGradient = ctx.createRadialGradient(
-        centreX - globeRadius * 0.28, centreY - globeRadius * 0.32, globeRadius * 0.04,
-        centreX, centreY, globeRadius)
-      sphereGradient.addColorStop(0, withAlpha(Qt.lighter(sphereColor, 1.7), 1))
-      sphereGradient.addColorStop(0.62, sphereColor)
-      sphereGradient.addColorStop(1, Qt.darker(sphereColor, 1.8))
-      sphereGradientKey = gradientKey
-    }
-    var sphere = sphereGradient
-    ctx.beginPath()
-    ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
-    ctx.fillStyle = sphere
-    ctx.fill()
+    ctx.clearRect(0, 0, globeCanvas.width, globeCanvas.height)
 
     ctx.save()
-    ctx.beginPath()
-    ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
-    ctx.clip()
     paintGrid(ctx, centreX, centreY, globeRadius)
     paintCountries(ctx, centreX, centreY, globeRadius)
     paintSignals(ctx)
@@ -593,8 +574,7 @@ Item {
     globeCanvas.requestPaint()
   }
   onActiveCountryCodeChanged: globeCanvas.requestPaint()
-  onBackgroundColorChanged: globeCanvas.requestPaint()
-  onSphereColorChanged: globeCanvas.requestPaint()
+  onSphereColorChanged: sphereCanvas.requestPaint()
   onLandColorChanged: globeCanvas.requestPaint()
   onGridColorChanged: globeCanvas.requestPaint()
   onOutlineColorChanged: globeCanvas.requestPaint()
@@ -610,14 +590,17 @@ Item {
   }
   onGlobeScaleChanged: {
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onWidthChanged: {
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onHeightChanged: {
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onHighlightedStationChanged: {
@@ -628,6 +611,36 @@ Item {
     if (!visible) {
       stopKineticRotation(true)
       stopZoomAnimation()
+    }
+  }
+
+  Rectangle {
+    anchors.fill: parent
+    color: root.backgroundColor
+  }
+
+  Canvas {
+    id: sphereCanvas
+    anchors.fill: parent
+    renderStrategy: Canvas.Cooperative
+    onPaint: {
+      var ctx = getContext("2d")
+      if (!ctx) return
+      ctx.reset()
+      var globeRadius = root.radius()
+      if (!isFinite(globeRadius) || globeRadius <= 0) return
+      var centreX = width / 2
+      var centreY = height / 2
+      var sphere = ctx.createRadialGradient(
+        centreX - globeRadius * 0.28, centreY - globeRadius * 0.32, globeRadius * 0.04,
+        centreX, centreY, globeRadius)
+      sphere.addColorStop(0, root.withAlpha(Qt.lighter(root.sphereColor, 1.7), 1))
+      sphere.addColorStop(0.62, root.sphereColor)
+      sphere.addColorStop(1, Qt.darker(root.sphereColor, 1.8))
+      ctx.beginPath()
+      ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
+      ctx.fillStyle = sphere
+      ctx.fill()
     }
   }
 
