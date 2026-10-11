@@ -18,7 +18,6 @@ Item {
 
   property bool opened: false
   property var countries: []
-  property var coarseCountries: []
   readonly property var countryNames: {
     try {
       return JSON.parse(countryNamesFile.text() || "{}")
@@ -915,20 +914,6 @@ Item {
   }
 
   FileView {
-    path: decodeURIComponent(Qt.resolvedUrl("assets/countries-coarse.json").toString().replace(/^file:\/\//, ""))
-    watchChanges: false
-    printErrors: true
-    onLoaded: {
-      try {
-        var collection = JSON.parse(text())
-        root.coarseCountries = Array.isArray(collection.features) ? collection.features : []
-      } catch (error) {
-        root.coarseCountries = []
-      }
-    }
-  }
-
-  FileView {
     path: decodeURIComponent(Qt.resolvedUrl("assets/countries.json").toString().replace(/^file:\/\//, ""))
     watchChanges: false
     printErrors: true
@@ -1725,7 +1710,6 @@ Item {
             // Equal inset on all sides so the globe doesn't merge with the window border.
             anchors.margins: root.edgeInset
             countries: root.countries
-            coarseCountries: root.coarseCountries
             stations: root.currentGeoStations
             selectedStation: root.playingStation || root.selectedStation
             activeCountryCode: root.activeCountryCode
