@@ -170,19 +170,43 @@ TestCase {
     var arcs = []
     var context = {
       beginPath: function() {},
+      save: function() {},
+      restore: function() {},
+      clip: function() {},
       arc: function(x, y, radius) { arcs.push({ x: x, y: y, radius: radius }) },
       fill: function() {},
       stroke: function() {}
     }
     globe.paintSignals(context)
-    compare(arcs.length, 3)
-    compare(arcs[2].radius, 8.5)
+    compare(arcs.length, 4, "clip circle plus the two visible station fills and the selected ring")
+    compare(arcs[0].radius, globe.radius() - 0.5)
+    compare(arcs[3].radius, 8.5)
     compare(globe.stationUnderPointer(0, globe.height / 2).uuid, "edge")
     compare(globe.stationUnderPointer(globe.width / 2, globe.height / 2).uuid, "centre")
 
     globe.centreLongitude = 180
     globe.paintSignals(context)
     compare(globe.stationUnderPointer(globe.width / 2, globe.height / 2).uuid, "back")
+  }
+
+  function test_selectedMarkerRingStaysInsideTheSphere() {
+    globe.globeScale = 1
+    globe.centreLatitude = 0
+    globe.centreLongitude = 0
+    globe.stations = [{ uuid: "limb", latitude: 0, longitude: 89 }]
+    globe.selectedStation = globe.stations[0]
+    waitForRendering(globe)
+    var image = grabImage(globe)
+    var centreX = globe.width / 2
+    var centreY = Math.round(globe.height / 2)
+    var x = Math.round(centreX + globe.radius() + 6)
+    verify(x < globe.width)
+    verify(Qt.colorEqual(image.pixel(x, centreY), globe.backgroundColor),
+      "selection ring leaked to " + image.pixel(x, centreY))
+    var station = globe.preparedStations[0]
+    verify(station.visible)
+    verify(!Qt.colorEqual(image.pixel(Math.round(station.screenX), Math.round(station.screenY)),
+      globe.backgroundColor))
   }
 
   function test_zoomControls() {
@@ -218,7 +242,8 @@ TestCase {
     globe.zoomIn()
     wait(30)
     globe.paintSignals({
-      beginPath: function() {}, arc: function() {},
+      beginPath: function() {}, save: function() {}, restore: function() {},
+      clip: function() {}, arc: function() {},
       fill: function() {}, stroke: function() {}
     })
     var point = globe.preparedStations[0]
@@ -248,6 +273,9 @@ TestCase {
     var brushChanges = 0
     var context = {
       beginPath: function() {},
+      save: function() {},
+      restore: function() {},
+      clip: function() {},
       arc: function() {},
       fill: function() { fills += 1 },
       stroke: function() {}
@@ -291,6 +319,123 @@ TestCase {
     verify(Qt.colorEqual(fills[0], item.withAlpha(item.landColor, 0.9)))
     verify(Qt.colorEqual(fills[26], item.withAlpha(item.accentColor, 0.38)))
     verify(Qt.colorEqual(fills[27], item.withAlpha(item.landColor, 0.9)))
+  }
+
+  function countFilledCountries(item) {
+    var fills = 0
+    var context = {
+      beginPath: function() {}, moveTo: function() {}, lineTo: function() {}, closePath: function() {},
+      arc: function() {}, fill: function() { fills++ }, stroke: function() {}
+    }
+    for (var style of ["fillStyle", "strokeStyle", "lineWidth"])
+      Object.defineProperty(context, style, { set: function(value) {} })
+    item.paintCountries(context, item.width / 2, item.height / 2, item.radius())
+    return fills
+  }
+
+  function squareCountry(code, longitude, latitude) {
+    return {
+      properties: { code: code },
+      geometry: { type: "Polygon", coordinates: [[
+        [longitude - 3, latitude - 3], [longitude + 3, latitude - 3],
+        [longitude + 3, latitude + 3], [longitude - 3, latitude + 3], [longitude - 3, latitude - 3]
+      ]] }
+    }
+  }
+
+  function test_hiddenAndOffCanvasCountriesAreNotDrawn() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [
+      squareCountry("AA", 0, 0),      // facing the view
+      squareCountry("BB", 180, 0),    // far side
+      squareCountry("CC", 90, 0),     // crosses the limb
+      squareCountry("DD", 0, 60),     // near side, on the canvas at world zoom
+      squareCountry("EE", 40, 0)      // near side, off the canvas when zoomed in
+    ]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    item.globeScale = 1
+    compare(countFilledCountries(item), 4, "world zoom skips only the far side")
+    item.globeScale = 12
+    compare(countFilledCountries(item), 2, "a deep zoom draws what is on the canvas and what may cross the limb")
+    item.globeScale = 1
+    item.centreLongitude = 180
+    compare(countFilledCountries(item), 2, "the far side comes into view when rotated")
+    item.activeCountryCode = "BB"
+    item.centreLongitude = 0
+    compare(countFilledCountries(item), 4, "an active country on the far side is skipped like any other")
+  }
+
+  function regionCountry(code, name, halfSize, detailPoints) {
+    var ring = []
+    for (var i = 0; i < detailPoints; i++) {
+      var angle = Math.PI * 2 * i / detailPoints
+      ring.push([halfSize * Math.cos(angle), halfSize * Math.sin(angle)])
+    }
+    ring.push(ring[0])
+    return { properties: { code: code, name: name }, geometry: { type: "Polygon", coordinates: [ring] } }
+  }
+
+  function test_zoomSelectsTheMatchingMap() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    var detailedPoints = item.preparedDetailed[0].rings[0].world.length
+    var worldPoints = item.preparedWorld[0].rings[0].world.length
+    verify(detailedPoints > worldPoints)
+
+    item.globeScale = 1
+    compare(item.detailActive, false)
+    compare(item.preparedCountries[0].rings[0].world.length, worldPoints, "world zoom draws the world map")
+    item.globeScale = 1.79
+    compare(item.detailActive, false)
+    item.globeScale = 1.8
+    compare(item.detailActive, true)
+    compare(item.preparedCountries[0].rings[0].world.length, detailedPoints, "a close zoom draws the detailed map")
+    item.globeScale = 1.6
+    compare(item.detailActive, true, "the detailed map stays until the zoom drops below the exit limit")
+    item.globeScale = 1.49
+    compare(item.detailActive, false)
+    compare(item.preparedCountries[0].rings[0].world.length, worldPoints)
+  }
+
+  function test_countryClicksUseTheMapThatIsDrawn() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    var clicked = []
+    item.countryActivated.connect(function(code, name) { clicked.push(code + ":" + name) })
+
+    item.globeScale = 1
+    item.activateAt(item.width / 2, item.height / 2)
+    item.globeScale = 2
+    item.activateAt(item.width / 2, item.height / 2)
+    compare(clicked.join(","), "WW:World,DD:Detailed")
+
+    // Beyond the detailed outline but inside the world one, only the world map answers.
+    item.globeScale = 1
+    item.activateAt(item.width / 2 + item.radius() * Math.sin(7 * Math.PI / 180), item.height / 2)
+    item.globeScale = 2
+    item.activateAt(item.width / 2 + item.radius() * Math.sin(7 * Math.PI / 180), item.height / 2)
+    compare(clicked.join(","), "WW:World,DD:Detailed,WW:World")
+  }
+
+  function test_detailedMapIsAlwaysUsedWithoutAWorldMap() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.globeScale = 1
+    compare(item.detailActive, true)
+    compare(item.preparedCountries, item.preparedDetailed)
+    compare(item.hitCountries, item.countries)
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    compare(item.detailActive, false, "the world map takes over at world zoom once it loads")
+    item.worldCountries = []
+    compare(item.detailActive, true)
+    compare(item.preparedCountries, item.preparedDetailed)
   }
 
   // Keep the original per-marker brush-alpha path as a pixel reference.
