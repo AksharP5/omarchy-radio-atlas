@@ -2208,6 +2208,18 @@ Item {
                 enabled: parent.visible && root.trackCopyText !== ""
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                activeFocusOnTab: enabled
+                Accessible.role: Accessible.Button
+                Accessible.name: (root.trackCopied ? "Copied: " : "Copy: ") + root.trackCopyText
+                Accessible.onPressAction: if (enabled) root.copyTrack()
+                Keys.onPressed: function(event) {
+                  if (!enabled) return
+                  if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                      || event.key === Qt.Key_Space) {
+                    root.copyTrack()
+                    event.accepted = true
+                  }
+                }
                 onClicked: root.copyTrack()
 
                 PanelToolTip {
@@ -2352,14 +2364,14 @@ Item {
                     readonly property real muteWidth: Math.max(metricMuted.implicitWidth, metricVolume.implicitWidth)
                     readonly property real buttonHeight: Math.max(metricPlay.implicitHeight, metricVolume.implicitHeight,
                       metricOutput.implicitHeight)
-                    Button { id: metricPlay; iconText: "\uf04b"; focusable: true }
-                    Button { id: metricPause; iconText: "\uf04c"; focusable: true }
-                    Button { id: metricPrevious; iconText: "\uf048"; focusable: true }
-                    Button { id: metricNext; iconText: "\uf051"; focusable: true }
-                    Button { id: metricStop; iconText: "\uf04d"; focusable: true }
-                    Button { id: metricMuted; iconText: "\uf026"; focusable: true }
-                    Button { id: metricVolume; iconText: "\uf028"; focusable: true }
-                    Button { id: metricOutput; iconText: "\uf0a1"; focusable: true }
+                    Button { id: metricPlay; iconText: "\uf04b"; focusable: false }
+                    Button { id: metricPause; iconText: "\uf04c"; focusable: false }
+                    Button { id: metricPrevious; iconText: "\uf048"; focusable: false }
+                    Button { id: metricNext; iconText: "\uf051"; focusable: false }
+                    Button { id: metricStop; iconText: "\uf04d"; focusable: false }
+                    Button { id: metricMuted; iconText: "\uf026"; focusable: false }
+                    Button { id: metricVolume; iconText: "\uf028"; focusable: false }
+                    Button { id: metricOutput; iconText: "\uf0a1"; focusable: false }
                   }
                   tooltipText: root.playerMuted ? "Unmute" : "Mute (M)"
                   active: root.playerMuted
