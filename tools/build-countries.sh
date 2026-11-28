@@ -26,14 +26,17 @@ jq '[.features[].properties.ADMIN]' "$work/ne_110m.geojson" > "$work/admins.json
 
 # build INPUT SIMPLIFY PRECISION OUTPUT (an empty SIMPLIFY keeps the geometry as is)
 build() {
-  local simplify=()
+  local simplify=() output status=0
   if [[ -n $2 ]]; then simplify=(-simplify "$2" keep-shapes); fi
-  "${mapshaper[@]}" "$1" \
+  output=$("${mapshaper[@]}" "$1" \
     -each "code = ISO_A2_EH; if (NAME == 'Somaliland') code = 'SO'; if (NAME == 'N. Cyprus') code = 'CY'; name = ADMIN" \
     -filter "$(jq -c . "$work/admins.json").indexOf(ADMIN) >= 0 && code !== '-99'" \
     -filter-fields name,code \
     ${simplify[@]+"${simplify[@]}"} \
-    -o format=geojson precision="$3" "$4" 2>&1 | grep -v '^\[o\]' || true
+    -o format=geojson precision="$3" "$4" 2>&1) || status=$?
+  # Hide mapshaper's [o] progress lines; a no-match from grep is not an error.
+  grep -v '^\[o\]' <<<"$output" || [[ $? -eq 1 ]]
+  return "$status"
 }
 
 build "$work/ne_50m.geojson" "$detail" 0.0001 "$project_dir/assets/countries.json"

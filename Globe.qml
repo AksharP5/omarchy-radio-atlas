@@ -489,6 +489,12 @@ Item {
     var activeColor = accentColor
     var selectedOutline = withAlpha(activeColor, 0.72)
     var highlightedOutline = withAlpha(activeColor, 0.92)
+    // Clip markers only. Country fill stays unclipped so horizon-cut rings and
+    // the culling path keep the cheaper no-clip paint.
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
+    ctx.clip()
     ctx.fillStyle = markerColor
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i]
@@ -527,6 +533,7 @@ Item {
       }
     }
     ctx.globalAlpha = 1
+    ctx.restore()
   }
 
   function paintGlobe(ctx) {

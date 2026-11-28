@@ -170,19 +170,43 @@ TestCase {
     var arcs = []
     var context = {
       beginPath: function() {},
+      save: function() {},
+      restore: function() {},
+      clip: function() {},
       arc: function(x, y, radius) { arcs.push({ x: x, y: y, radius: radius }) },
       fill: function() {},
       stroke: function() {}
     }
     globe.paintSignals(context)
-    compare(arcs.length, 3)
-    compare(arcs[2].radius, 8.5)
+    compare(arcs.length, 4, "clip circle plus the two visible station fills and the selected ring")
+    compare(arcs[0].radius, globe.radius() - 0.5)
+    compare(arcs[3].radius, 8.5)
     compare(globe.stationUnderPointer(0, globe.height / 2).uuid, "edge")
     compare(globe.stationUnderPointer(globe.width / 2, globe.height / 2).uuid, "centre")
 
     globe.centreLongitude = 180
     globe.paintSignals(context)
     compare(globe.stationUnderPointer(globe.width / 2, globe.height / 2).uuid, "back")
+  }
+
+  function test_selectedMarkerRingStaysInsideTheSphere() {
+    globe.globeScale = 1
+    globe.centreLatitude = 0
+    globe.centreLongitude = 0
+    globe.stations = [{ uuid: "limb", latitude: 0, longitude: 89 }]
+    globe.selectedStation = globe.stations[0]
+    waitForRendering(globe)
+    var image = grabImage(globe)
+    var centreX = globe.width / 2
+    var centreY = Math.round(globe.height / 2)
+    var x = Math.round(centreX + globe.radius() + 6)
+    verify(x < globe.width)
+    verify(Qt.colorEqual(image.pixel(x, centreY), globe.backgroundColor),
+      "selection ring leaked to " + image.pixel(x, centreY))
+    var station = globe.preparedStations[0]
+    verify(station.visible)
+    verify(!Qt.colorEqual(image.pixel(Math.round(station.screenX), Math.round(station.screenY)),
+      globe.backgroundColor))
   }
 
   function test_zoomControls() {
@@ -218,7 +242,8 @@ TestCase {
     globe.zoomIn()
     wait(30)
     globe.paintSignals({
-      beginPath: function() {}, arc: function() {},
+      beginPath: function() {}, save: function() {}, restore: function() {},
+      clip: function() {}, arc: function() {},
       fill: function() {}, stroke: function() {}
     })
     var point = globe.preparedStations[0]
@@ -248,6 +273,9 @@ TestCase {
     var brushChanges = 0
     var context = {
       beginPath: function() {},
+      save: function() {},
+      restore: function() {},
+      clip: function() {},
       arc: function() {},
       fill: function() { fills += 1 },
       stroke: function() {}
