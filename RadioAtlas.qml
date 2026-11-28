@@ -2222,6 +2222,16 @@ Item {
                 }
                 onClicked: root.copyTrack()
 
+                Rectangle {
+                  anchors.fill: parent
+                  visible: trackCopyMouse.activeFocus
+                  color: "transparent"
+                  border.width: 1
+                  border.color: root.accent
+                  radius: 1
+                  enabled: false
+                }
+
                 PanelToolTip {
                   visible: trackCopyMouse.containsMouse || root.trackCopied
                   text: (root.trackCopied ? "Copied: " : "Copy: ") + root.trackCopyText
