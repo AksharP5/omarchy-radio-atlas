@@ -1722,6 +1722,8 @@ Item {
             accentColor: root.accent
             textColor: root.foreground
             fontFamily: Style.font.menuFamily
+            tooltipFontSize: Style.font.bodySmall
+            tooltipDetailFontSize: Style.font.caption
             onInteractionStarted: {
               root.keyboardSelectionVisible = false
               keyCatcher.forceActiveFocus()
