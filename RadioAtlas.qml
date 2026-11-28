@@ -906,11 +906,11 @@ Item {
   function emptyStateText() {
     if (fetchError) return fetchError
     if (localError) return localError
-    if (mode === "favorites") return "No favorites yet. Select a station and press F."
-    if (mode === "recent") return "No listening history yet."
-    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”."
-    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country") + "."
-    return "No working stations found."
+    if (mode === "favorites") return "No favorites yet · Select a station and press F"
+    if (mode === "recent") return "No listening history yet"
+    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”"
+    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country")
+    return "No working stations found"
   }
 
   FileView {
@@ -1123,7 +1123,7 @@ Item {
       if (exitCode !== 0) {
         root.fetchError = root.displayStations.length > 0
           ? "Showing cached stations · Radio Browser is unavailable"
-          : "Radio Browser is unavailable. Try again shortly."
+          : "Radio Browser is unavailable · Try again shortly"
         return
       }
       if (stations === null) {
@@ -1722,6 +1722,8 @@ Item {
             accentColor: root.accent
             textColor: root.foreground
             fontFamily: Style.font.menuFamily
+            tooltipFontSize: Style.font.bodySmall
+            tooltipDetailFontSize: Style.font.caption
             onInteractionStarted: {
               root.keyboardSelectionVisible = false
               keyCatcher.forceActiveFocus()
@@ -2206,7 +2208,29 @@ Item {
                 enabled: parent.visible && root.trackCopyText !== ""
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                activeFocusOnTab: enabled
+                Accessible.role: Accessible.Button
+                Accessible.name: (root.trackCopied ? "Copied: " : "Copy: ") + root.trackCopyText
+                Accessible.onPressAction: if (enabled) root.copyTrack()
+                Keys.onPressed: function(event) {
+                  if (!enabled) return
+                  if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                      || event.key === Qt.Key_Space) {
+                    root.copyTrack()
+                    event.accepted = true
+                  }
+                }
                 onClicked: root.copyTrack()
+
+                Rectangle {
+                  anchors.fill: parent
+                  visible: trackCopyMouse.activeFocus
+                  color: "transparent"
+                  border.width: 1
+                  border.color: root.accent
+                  radius: 1
+                  enabled: false
+                }
 
                 PanelToolTip {
                   visible: trackCopyMouse.containsMouse || root.trackCopied
@@ -2228,7 +2252,7 @@ Item {
               anchors.topMargin: Style.spacing.xs
               text: root.playerError
                 ? root.playerError
-                : root.streamError ? root.streamError + ". Play to retry, or Next."
+                : root.streamError ? root.streamError + " · Play to retry, or Next"
                 : (!root.playerRunning ? "Choose a signal to begin"
                 : (root.playerStopped ? "Stopped" : root.playerPaused ? "Paused" : "Live")
                   + (root.playlistCount > 1 ? " · " + root.playlistCount + " stations queued" : ""))
@@ -2350,14 +2374,14 @@ Item {
                     readonly property real muteWidth: Math.max(metricMuted.implicitWidth, metricVolume.implicitWidth)
                     readonly property real buttonHeight: Math.max(metricPlay.implicitHeight, metricVolume.implicitHeight,
                       metricOutput.implicitHeight)
-                    Button { id: metricPlay; iconText: "\uf04b"; focusable: true }
-                    Button { id: metricPause; iconText: "\uf04c"; focusable: true }
-                    Button { id: metricPrevious; iconText: "\uf048"; focusable: true }
-                    Button { id: metricNext; iconText: "\uf051"; focusable: true }
-                    Button { id: metricStop; iconText: "\uf04d"; focusable: true }
-                    Button { id: metricMuted; iconText: "\uf026"; focusable: true }
-                    Button { id: metricVolume; iconText: "\uf028"; focusable: true }
-                    Button { id: metricOutput; iconText: "\uf0a1"; focusable: true }
+                    Button { id: metricPlay; iconText: "\uf04b"; focusable: false }
+                    Button { id: metricPause; iconText: "\uf04c"; focusable: false }
+                    Button { id: metricPrevious; iconText: "\uf048"; focusable: false }
+                    Button { id: metricNext; iconText: "\uf051"; focusable: false }
+                    Button { id: metricStop; iconText: "\uf04d"; focusable: false }
+                    Button { id: metricMuted; iconText: "\uf026"; focusable: false }
+                    Button { id: metricVolume; iconText: "\uf028"; focusable: false }
+                    Button { id: metricOutput; iconText: "\uf0a1"; focusable: false }
                   }
                   tooltipText: root.playerMuted ? "Unmute" : "Mute (M)"
                   active: root.playerMuted
