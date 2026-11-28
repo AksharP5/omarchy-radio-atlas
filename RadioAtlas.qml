@@ -906,11 +906,11 @@ Item {
   function emptyStateText() {
     if (fetchError) return fetchError
     if (localError) return localError
-    if (mode === "favorites") return "No favorites yet. Select a station and press F."
-    if (mode === "recent") return "No listening history yet."
-    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”."
-    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country") + "."
-    return "No working stations found."
+    if (mode === "favorites") return "No favorites yet · Select a station and press F"
+    if (mode === "recent") return "No listening history yet"
+    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”"
+    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country")
+    return "No working stations found"
   }
 
   FileView {
@@ -1123,7 +1123,7 @@ Item {
       if (exitCode !== 0) {
         root.fetchError = root.displayStations.length > 0
           ? "Showing cached stations · Radio Browser is unavailable"
-          : "Radio Browser is unavailable. Try again shortly."
+          : "Radio Browser is unavailable · Try again shortly"
         return
       }
       if (stations === null) {
@@ -2228,7 +2228,7 @@ Item {
               anchors.topMargin: Style.spacing.xs
               text: root.playerError
                 ? root.playerError
-                : root.streamError ? root.streamError + ". Play to retry, or Next."
+                : root.streamError ? root.streamError + " · Play to retry, or Next"
                 : (!root.playerRunning ? "Choose a signal to begin"
                 : (root.playerStopped ? "Stopped" : root.playerPaused ? "Paused" : "Live")
                   + (root.playlistCount > 1 ? " · " + root.playlistCount + " stations queued" : ""))

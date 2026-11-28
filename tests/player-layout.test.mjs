@@ -326,7 +326,7 @@ TestCase {
       { tag: "external-stop", paused: false, stopped: true, error: "",
         status: "Stopped", action: "Play", icon: "\\uf04b", active: false, tooltip: "Radio stopped" },
       { tag: "stream-failed", paused: true, stopped: false, error: "Stream disconnected",
-        status: "Stream disconnected. Play to retry, or Next.", action: "Retry station",
+        status: "Stream disconnected · Play to retry, or Next", action: "Retry station",
         icon: "\\uf04b", active: false, tooltip: "Stream disconnected:" }
     ]
   }
