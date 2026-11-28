@@ -245,6 +245,12 @@ function ringIsCulled(bounds, sinLatitude, cosLatitude, sinLongitude, cosLongitu
     || screenY + reach < 0 || screenY - reach > height
 }
 
+// Pick the detailed map once zoomed in past enterScale, and keep it until the
+// zoom falls below exitScale, so a zoom that rests near the limit does not flip.
+function nextCountryDetail(detailed, scale, enterScale, exitScale) {
+  return scale >= (detailed ? exitScale : enterScale)
+}
+
 function countryAt(features, latitude, longitude) {
   var rows = Array.isArray(features) ? features : []
   for (var i = 0; i < rows.length; i++) {

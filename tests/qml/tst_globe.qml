@@ -338,6 +338,78 @@ TestCase {
     compare(countFilledCountries(item), 4, "an active country on the far side is skipped like any other")
   }
 
+  function regionCountry(code, name, halfSize, detailPoints) {
+    var ring = []
+    for (var i = 0; i < detailPoints; i++) {
+      var angle = Math.PI * 2 * i / detailPoints
+      ring.push([halfSize * Math.cos(angle), halfSize * Math.sin(angle)])
+    }
+    ring.push(ring[0])
+    return { properties: { code: code, name: name }, geometry: { type: "Polygon", coordinates: [ring] } }
+  }
+
+  function test_zoomSelectsTheMatchingMap() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    var detailedPoints = item.preparedDetailed[0].rings[0].world.length
+    var worldPoints = item.preparedWorld[0].rings[0].world.length
+    verify(detailedPoints > worldPoints)
+
+    item.globeScale = 1
+    compare(item.detailActive, false)
+    compare(item.preparedCountries[0].rings[0].world.length, worldPoints, "world zoom draws the world map")
+    item.globeScale = 1.79
+    compare(item.detailActive, false)
+    item.globeScale = 1.8
+    compare(item.detailActive, true)
+    compare(item.preparedCountries[0].rings[0].world.length, detailedPoints, "a close zoom draws the detailed map")
+    item.globeScale = 1.6
+    compare(item.detailActive, true, "the detailed map stays until the zoom drops below the exit limit")
+    item.globeScale = 1.49
+    compare(item.detailActive, false)
+    compare(item.preparedCountries[0].rings[0].world.length, worldPoints)
+  }
+
+  function test_countryClicksUseTheMapThatIsDrawn() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    var clicked = []
+    item.countryActivated.connect(function(code, name) { clicked.push(code + ":" + name) })
+
+    item.globeScale = 1
+    item.activateAt(item.width / 2, item.height / 2)
+    item.globeScale = 2
+    item.activateAt(item.width / 2, item.height / 2)
+    compare(clicked.join(","), "WW:World,DD:Detailed")
+
+    // Beyond the detailed outline but inside the world one, only the world map answers.
+    item.globeScale = 1
+    item.activateAt(item.width / 2 + item.radius() * Math.sin(7 * Math.PI / 180), item.height / 2)
+    item.globeScale = 2
+    item.activateAt(item.width / 2 + item.radius() * Math.sin(7 * Math.PI / 180), item.height / 2)
+    compare(clicked.join(","), "WW:World,DD:Detailed,WW:World")
+  }
+
+  function test_detailedMapIsAlwaysUsedWithoutAWorldMap() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [regionCountry("DD", "Detailed", 5, 40)]
+    item.globeScale = 1
+    compare(item.detailActive, true)
+    compare(item.preparedCountries, item.preparedDetailed)
+    compare(item.hitCountries, item.countries)
+    item.worldCountries = [regionCountry("WW", "World", 8, 6)]
+    compare(item.detailActive, false, "the world map takes over at world zoom once it loads")
+    item.worldCountries = []
+    compare(item.detailActive, true)
+    compare(item.preparedCountries, item.preparedDetailed)
+  }
+
   // Keep the original per-marker brush-alpha path as a pixel reference.
   function paintReferenceMarkers(ctx) {
     for (var i = 0; i < globe.preparedStations.length; i++) {

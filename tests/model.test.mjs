@@ -383,6 +383,23 @@ assert.deepEqual(Array.from(model.stationWindow([
   { uuid: "too-large", name: "x".repeat(model.maximumSelectionBytes) }
 ], "too-large", 500)), [])
 
+// Country detail follows the zoom, with a gap so a resting zoom does not flip maps.
+assert.equal(model.nextCountryDetail(false, 1.79, 1.8, 1.5), false)
+assert.equal(model.nextCountryDetail(false, 1.8, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.6, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.5, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.49, 1.8, 1.5), false)
+{
+  let detailed = false
+  const switches = []
+  for (const scale of [1, 1.6, 1.79, 1.81, 1.7, 1.55, 1.52, 1.6, 1.49, 1.7, 1.79]) {
+    const next = model.nextCountryDetail(detailed, scale, 1.8, 1.5)
+    if (next !== detailed) switches.push(scale)
+    detailed = next
+  }
+  assert.deepEqual(switches, [1.81, 1.49], "A zoom that rests between the limits must not flip the map")
+}
+
 // Ring culling: a ring is skipped only when it cannot change the picture.
 function unitRing(points) {
   return points.flatMap(([longitude, latitude]) => {

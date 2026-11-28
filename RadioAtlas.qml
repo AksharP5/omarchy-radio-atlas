@@ -18,6 +18,8 @@ Item {
 
   property bool opened: false
   property var countries: []
+  // Lighter map for the globe at world zoom; countries stays the detailed one.
+  property var worldCountries: []
   readonly property var countryNames: {
     try {
       return JSON.parse(countryNamesFile.text() || "{}")
@@ -929,6 +931,21 @@ Item {
   }
 
   FileView {
+    path: decodeURIComponent(Qt.resolvedUrl("assets/countries-world.json").toString().replace(/^file:\/\//, ""))
+    watchChanges: false
+    printErrors: true
+    onLoaded: {
+      try {
+        var collection = JSON.parse(text())
+        root.worldCountries = Array.isArray(collection.features) ? collection.features : []
+      } catch (error) {
+        // The globe falls back to the detailed map.
+        root.worldCountries = []
+      }
+    }
+  }
+
+  FileView {
     id: countryNamesFile
     path: decodeURIComponent(Qt.resolvedUrl("assets/country-search.json").toString().replace(/^file:\/\//, ""))
     blockLoading: true
@@ -1710,6 +1727,7 @@ Item {
             // Equal inset on all sides so the globe doesn't merge with the window border.
             anchors.margins: root.edgeInset
             countries: root.countries
+            worldCountries: root.worldCountries
             stations: root.currentGeoStations
             selectedStation: root.playingStation || root.selectedStation
             activeCountryCode: root.activeCountryCode

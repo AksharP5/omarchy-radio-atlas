@@ -4,7 +4,10 @@ import "RadioModel.js" as RadioModel
 Item {
   id: root
 
+  // Detailed map, drawn once zoomed in, and the lighter world-view map, drawn
+  // at world zoom. Without worldCountries the detailed map is always drawn.
   property var countries: []
+  property var worldCountries: []
   property var stations: []
   property var selectedStation: null
   readonly property string selectedStationUuid: selectedStation ? String(selectedStation.uuid || "") : ""
@@ -16,6 +19,10 @@ Item {
   property real globeScale: 1
   property real minimumScale: 0.72
   property real maximumScale: 24
+  // The detailed map takes over at detailScaleEnter and gives way again below
+  // detailScaleExit, so a zoom that rests near the limit does not flip maps.
+  property real detailScaleEnter: 1.8
+  property real detailScaleExit: 1.5
   readonly property bool canZoomIn: (zoomAnimation.running ? zoomAnimation.to : globeScale) < maximumScale - 0.001
   readonly property bool canZoomOut: (zoomAnimation.running ? zoomAnimation.to : globeScale) > minimumScale + 0.001
   property real longitudeSensitivity: 0.22
@@ -46,7 +53,12 @@ Item {
   property real kineticVelocityY: 0
   property int kineticLaunchGeneration: 0
   property bool suppressNextTap: false
+  property bool detailActive: true
   property var preparedCountries: []
+  property var preparedDetailed: []
+  property var preparedWorld: []
+  // Clicks are tested against the map that is drawn.
+  readonly property var hitCountries: detailActive ? countries : worldCountries
   property var preparedGrid: []
   property var preparedStations: []
   property var sphereGradient: null
@@ -213,9 +225,9 @@ Item {
     return output
   }
 
-  function prepareCountryGeometry() {
+  function prepareCountryGeometry(source) {
     var output = []
-    var rows = Array.isArray(countries) ? countries : []
+    var rows = Array.isArray(source) ? source : (Array.isArray(countries) ? countries : [])
     for (var i = 0; i < rows.length; i++) {
       var feature = rows[i]
       if (!feature || !feature.geometry) continue
@@ -279,6 +291,14 @@ Item {
       })
     }
     return output
+  }
+
+  function refreshCountryDetail() {
+    var hasWorld = Array.isArray(worldCountries) && worldCountries.length > 0
+    detailActive = !hasWorld
+      || RadioModel.nextCountryDetail(detailActive, globeScale, detailScaleEnter, detailScaleExit)
+    var next = detailActive ? preparedDetailed : preparedWorld
+    if (next !== preparedCountries) preparedCountries = next
   }
 
   function paintCurve(ctx, coordinates, centreX, centreY, globeRadius,
@@ -565,15 +585,21 @@ Item {
       normalizedX, normalizedY, centreLatitude, centreLongitude)
     if (!coordinate) return
     var country = RadioModel.countryAt(
-      countries, coordinate.latitude, coordinate.longitude)
+      hitCountries, coordinate.latitude, coordinate.longitude)
     if (!country || !country.code || country.code === "-99") return
     countryActivated(String(country.code).toUpperCase(), String(country.name || country.code))
   }
 
   onCountriesChanged: {
-    preparedCountries = prepareCountryGeometry()
+    preparedDetailed = prepareCountryGeometry(countries)
+    refreshCountryDetail()
     globeCanvas.requestPaint()
     if (activeCountryCode) focusCountry(activeCountryCode)
+  }
+  onWorldCountriesChanged: {
+    preparedWorld = prepareCountryGeometry(worldCountries)
+    refreshCountryDetail()
+    globeCanvas.requestPaint()
   }
   onStationsChanged: {
     preparedStations = prepareStationGeometry()
@@ -600,6 +626,7 @@ Item {
     globeCanvas.requestPaint()
   }
   onGlobeScaleChanged: {
+    refreshCountryDetail()
     updateHighlightPosition()
     sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
@@ -671,7 +698,9 @@ Item {
 
   Component.onCompleted: {
     preparedGrid = prepareGridGeometry()
-    preparedCountries = prepareCountryGeometry()
+    preparedDetailed = prepareCountryGeometry(countries)
+    preparedWorld = prepareCountryGeometry(worldCountries)
+    refreshCountryDetail()
     preparedStations = prepareStationGeometry()
     globeCanvas.requestPaint()
   }
