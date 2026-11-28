@@ -293,6 +293,51 @@ TestCase {
     verify(Qt.colorEqual(fills[27], item.withAlpha(item.landColor, 0.9)))
   }
 
+  function countFilledCountries(item) {
+    var fills = 0
+    var context = {
+      beginPath: function() {}, moveTo: function() {}, lineTo: function() {}, closePath: function() {},
+      arc: function() {}, fill: function() { fills++ }, stroke: function() {}
+    }
+    for (var style of ["fillStyle", "strokeStyle", "lineWidth"])
+      Object.defineProperty(context, style, { set: function(value) {} })
+    item.paintCountries(context, item.width / 2, item.height / 2, item.radius())
+    return fills
+  }
+
+  function squareCountry(code, longitude, latitude) {
+    return {
+      properties: { code: code },
+      geometry: { type: "Polygon", coordinates: [[
+        [longitude - 3, latitude - 3], [longitude + 3, latitude - 3],
+        [longitude + 3, latitude + 3], [longitude - 3, latitude + 3], [longitude - 3, latitude - 3]
+      ]] }
+    }
+  }
+
+  function test_hiddenAndOffCanvasCountriesAreNotDrawn() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    item.countries = [
+      squareCountry("AA", 0, 0),      // facing the view
+      squareCountry("BB", 180, 0),    // far side
+      squareCountry("CC", 90, 0),     // crosses the limb
+      squareCountry("DD", 0, 60),     // near side, on the canvas at world zoom
+      squareCountry("EE", 40, 0)      // near side, off the canvas when zoomed in
+    ]
+    item.centreLatitude = 0
+    item.centreLongitude = 0
+    item.globeScale = 1
+    compare(countFilledCountries(item), 4, "world zoom skips only the far side")
+    item.globeScale = 12
+    compare(countFilledCountries(item), 2, "a deep zoom draws what is on the canvas and what may cross the limb")
+    item.globeScale = 1
+    item.centreLongitude = 180
+    compare(countFilledCountries(item), 2, "the far side comes into view when rotated")
+    item.activeCountryCode = "BB"
+    item.centreLongitude = 0
+    compare(countFilledCountries(item), 4, "an active country on the far side is skipped like any other")
+  }
+
   // Keep the original per-marker brush-alpha path as a pixel reference.
   function paintReferenceMarkers(ctx) {
     for (var i = 0; i < globe.preparedStations.length; i++) {

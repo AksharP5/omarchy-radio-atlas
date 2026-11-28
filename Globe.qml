@@ -226,7 +226,11 @@ Item {
       for (var p = 0; p < polygons.length; p++) {
         var ring = polygons[p] && polygons[p][0]
         var prepared = prepareCoordinates(ring, false)
-        if (prepared.length >= 9) rings.push({ world: prepared, projected: new Array(prepared.length) })
+        if (prepared.length >= 9) rings.push({
+          world: prepared,
+          projected: new Array(prepared.length),
+          bounds: RadioModel.ringBounds(prepared)
+        })
       }
       if (rings.length === 0) continue
       output.push({
@@ -327,6 +331,8 @@ Item {
     var landStroke = withAlpha(outlineColor, 0.34)
     var activeFill = withAlpha(accentColor, 0.38)
     var activeStroke = withAlpha(accentColor, 0.95)
+    var canvasWidth = globeCanvas.width
+    var canvasHeight = globeCanvas.height
     ctx.fillStyle = landFill
     ctx.strokeStyle = landStroke
     ctx.lineWidth = 0.7
@@ -341,6 +347,11 @@ Item {
 
       for (var ringIndex = 0; ringIndex < country.rings.length; ringIndex++) {
         var geometry = country.rings[ringIndex]
+        // Skip rings that are wholly on the far side or off the canvas. Rings that
+        // may cross the limb are always drawn, because their fill follows it.
+        if (RadioModel.ringIsCulled(geometry.bounds, sinLatitude, cosLatitude,
+              sinLongitude, cosLongitude, centreX, centreY, globeRadius,
+              canvasWidth, canvasHeight)) continue
         var ring = geometry.world
         var projected = geometry.projected
         var points = Math.floor(ring.length / 3)

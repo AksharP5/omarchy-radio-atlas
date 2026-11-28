@@ -193,6 +193,58 @@ function pointInPolygon(longitude, latitude, polygon) {
   return true
 }
 
+// A ring of unit vectors stored as [x, y, z, ...] is bounded by a cap: the unit
+// vector nearest its middle and the angle out to its farthest point. The cap
+// lets the globe skip a ring without projecting its points. A cap of 90 degrees
+// or more is never skipped.
+function ringBounds(world) {
+  var points = Math.floor(world.length / 3)
+  var x = 0
+  var y = 0
+  var z = 0
+  for (var i = 0; i < points; i++) {
+    x += world[i * 3]
+    y += world[i * 3 + 1]
+    z += world[i * 3 + 2]
+  }
+
+  var length = Math.sqrt(x * x + y * y + z * z)
+  var never = { x: 0, y: 0, z: 1, hideBelow: -2, frontAbove: 2, reach: 2 }
+  if (!(length > 1e-9)) return never
+  x /= length
+  y /= length
+  z /= length
+
+  var nearest = 1
+  for (var point = 0; point < points; point++) {
+    var dot = x * world[point * 3] + y * world[point * 3 + 1] + z * world[point * 3 + 2]
+    if (dot < nearest) nearest = dot
+  }
+
+  // A little slack keeps rounding from ever hiding a point that is drawn.
+  var angle = Math.acos(clamp(nearest, -1, 1)) + 1e-6
+  if (angle >= Math.PI / 2) return never
+  var sine = Math.sin(angle)
+  return { x: x, y: y, z: z, hideBelow: -sine, frontAbove: sine, reach: 2 * Math.sin(angle / 2) }
+}
+
+// True when a ring cannot change the picture: it lies wholly on the far side of
+// the globe, or wholly on the near side and clear of the canvas. A ring that may
+// cross the limb is never skipped, because its fill follows the limb.
+function ringIsCulled(bounds, sinLatitude, cosLatitude, sinLongitude, cosLongitude,
+                      centreX, centreY, radius, width, height) {
+  var horizontal = bounds.x * cosLongitude + bounds.y * sinLongitude
+  var depth = sinLatitude * bounds.z + cosLatitude * horizontal
+  if (depth < bounds.hideBelow) return true
+  if (depth <= bounds.frontAbove) return false
+
+  var screenX = centreX + (bounds.y * cosLongitude - bounds.x * sinLongitude) * radius
+  var screenY = centreY - (cosLatitude * bounds.z - sinLatitude * horizontal) * radius
+  var reach = bounds.reach * radius + 2
+  return screenX + reach < 0 || screenX - reach > width
+    || screenY + reach < 0 || screenY - reach > height
+}
+
 function countryAt(features, latitude, longitude) {
   var rows = Array.isArray(features) ? features : []
   for (var i = 0; i < rows.length; i++) {
