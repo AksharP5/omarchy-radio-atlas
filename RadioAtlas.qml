@@ -48,6 +48,15 @@ Item {
   // The query last submitted with Enter. Responses are matched against this, not
   // the editable box, so typing after submitting does not discard the results.
   property string youtubeSubmittedQuery: ""
+  // Playlists that are not music stay hidden until the user asks for them.
+  property bool youtubeShowAll: false
+  property bool youtubeSorting: false
+  // A playlist chosen with Enter starts playing as soon as its tracks arrive.
+  property string youtubeAutoplayId: ""
+  // A song chosen from search results starts its mix once the mix arrives.
+  property var youtubeRadioSeed: null
+  property string youtubePlaylistOrigin: "library"
+  readonly property string youtubeToggleUuid: "7974783a746f67676c65"
   property string activeCountryCode: ""
   property string activeCountryName: ""
   property string browsedCountryCode: ""
@@ -126,9 +135,11 @@ Item {
   readonly property string favoriteSelectionPath: runtimePath + "/favorite-selection.json"
   readonly property string historySelectionPath: runtimePath + "/history-selection.json"
 
+  readonly property var youtubeLibraryRows: youtubeLibraryDisplay(
+    youtubeLibrary, youtubeShowAll, youtubeSorting, youtubeLibraryLoaded)
   readonly property var displayStations: mode === "youtube"
     ? (youtubeView === "playlist" ? youtubeTracks
-      : (youtubeView === "library" ? youtubeLibrary : youtubeResults))
+      : (youtubeView === "library" ? youtubeLibraryRows : youtubeResults))
     : (mode === "favorites"
       ? favorites
       : (mode === "recent" ? recent : results))
@@ -229,6 +240,7 @@ Item {
         { input: "SPACE", action: "Play or pause" },
         { input: "R", action: "Tune randomly" },
         { input: "F", action: "Favorite selected station" },
+        { input: "H", action: "YouTube: show or hide non-music playlists" },
         { input: "M", action: "Mute or unmute" },
         { input: "+ / -", action: "Change volume" },
         { input: "ESC", action: "Back, clear, or close" },
@@ -482,8 +494,38 @@ Item {
 
   function isYoutubeRow(row) {
     return !!row && (row.source === "youtube" || row.source === "youtube-playlist"
-      || typeof row.videoId === "string" || typeof row.playlistId === "string"
+      || row.source === "youtube-toggle" || typeof row.videoId === "string" || typeof row.playlistId === "string"
       || RadioModel.isYoutubeUuid(row.uuid) || RadioModel.isYoutubePlaylistUuid(row.uuid))
+  }
+
+  // The library list: music playlists, plus one row that shows or hides the rest.
+  function youtubeLibraryDisplay(rows, showAll, sorting, loaded) {
+    var list = Array.isArray(rows) ? rows : []
+    var shown = []
+    var hidden = 0
+    for (var i = 0; i < list.length; i++) {
+      if (showAll || list[i].music === true) shown.push(list[i])
+      else hidden += 1
+    }
+    var others = showAll
+      ? list.filter(function(row) { return row.music !== true }).length : hidden
+    if (loaded && others > 0) {
+      var label
+      if (showAll) label = "Hide non-music playlists (H)"
+      else if (sorting) label = "Sorting your playlists…"
+      else label = "Show " + hidden + " other playlist" + (hidden === 1 ? "" : "s") + " (H)"
+      shown.push({
+        uuid: youtubeToggleUuid, name: label, source: "youtube-toggle",
+        uploader: "", duration: 0, favicon: "", itemCount: 0
+      })
+    }
+    return shown
+  }
+
+  function toggleYoutubeShowAll() {
+    youtubeShowAll = !youtubeShowAll
+    if (mode === "youtube" && youtubeView === "library")
+      setYoutubeList("library", youtubeLibrary, true)
   }
 
   function setYoutubeList(view, rows, preserveSelection) {
@@ -494,8 +536,11 @@ Item {
     if (view === "search") youtubeResults = rows
     else if (view === "library") youtubeLibrary = rows
     else if (view === "playlist") youtubeTracks = rows
-    var index = RadioModel.indexByUuid(rows, selectedUuid)
-    setSelection(index >= 0 ? index : (rows.length > 0 ? 0 : -1), fromKeyboard)
+    var listed = view === "library"
+      ? youtubeLibraryDisplay(youtubeLibrary, youtubeShowAll, youtubeSorting,
+          youtubeLibraryLoaded) : rows
+    var index = RadioModel.indexByUuid(listed, selectedUuid)
+    setSelection(index >= 0 ? index : (listed.length > 0 ? 0 : -1), fromKeyboard)
   }
 
   function showYoutube() {
@@ -516,6 +561,74 @@ Item {
     youtubeError = ""
     setYoutubeList("library", youtubeLibrary)
     if (!youtubeLibraryLoaded) startYoutube("library", "")
+    else startYoutubeSort()
+  }
+
+  function leaveYoutubePlaylist() {
+    youtubeAutoplayId = ""
+    if (youtubePlaylistOrigin === "search" && youtubeResults.length > 0) {
+      setYoutubeList("search", youtubeResults)
+      return
+    }
+    showYoutubeLibrary()
+  }
+
+  function startYoutubeSort() {
+    if (youtubeSortProcess.running) return
+    var ids = []
+    for (var i = 0; i < youtubeLibrary.length && ids.length < 40; i++) {
+      var row = youtubeLibrary[i]
+      if ((row.music === null || row.music === undefined)
+          && /^[A-Za-z0-9_-]{2,64}$/.test(String(row.playlistId || ""))
+          && row.playlistId !== "LM")
+        ids.push(row.playlistId)
+    }
+    if (ids.length === 0) {
+      youtubeSorting = false
+      return
+    }
+    youtubeSorting = true
+    youtubeSortProcess.output = ""
+    youtubeSortProcess.errorOutput = ""
+    youtubeSortProcess.command = [youtubePath, "classify", ids.join(",")]
+    youtubeSortProcess.running = true
+  }
+
+  function applyYoutubeSort(failure, output) {
+    youtubeSorting = false
+    if (failure) return
+    var verdicts = ({})
+    var learned = 0
+    try {
+      var parsed = JSON.parse(output || "[]")
+      if (Array.isArray(parsed)) parsed.forEach(function(row) {
+        if (row && typeof row.playlistId === "string" && typeof row.music === "boolean") {
+          verdicts["$" + row.playlistId] = row.music
+          learned += 1
+        }
+      })
+    } catch (error) {
+      return
+    }
+    if (learned === 0) return
+    youtubeLibrary = youtubeLibrary.map(function(row) {
+      var key = "$" + row.playlistId
+      if (!(key in verdicts)) return row
+      var copy = ({})
+      for (var field in row) copy[field] = row[field]
+      copy.music = verdicts[key]
+      return copy
+    })
+    if (mode === "youtube" && youtubeView === "library")
+      setYoutubeList("library", youtubeLibrary, true)
+    // More than one batch of playlists: sort the rest too.
+    startYoutubeSort()
+  }
+
+  function startYoutubeRadio(row) {
+    if (!row || typeof row.videoId !== "string") return
+    youtubeRadioSeed = row
+    startYoutube("radio", row.videoId)
   }
 
   function startYoutube(kind, value) {
@@ -557,6 +670,13 @@ Item {
     }
 
     if (failure || rows === null) {
+      if (kind === "playlist") youtubeAutoplayId = ""
+      if (kind === "radio" && youtubeRadioSeed && youtubeRadioSeed.videoId === value) {
+        // No mix available: fall back to playing the song with the visible list.
+        var fallbackSeed = youtubeRadioSeed
+        youtubeRadioSeed = null
+        if (mode === "youtube") playStation(fallbackSeed, "results", displayStations)
+      }
       var detail = String(stderr || "").split(/\r?\n/).map(function(line) {
         return line.trim()
       }).filter(function(line) { return line !== "" }).pop() || ""
@@ -574,10 +694,25 @@ Item {
         youtubeLibraryLoaded = true
         if (mode === "youtube" && youtubeView === "library")
           setYoutubeList("library", rows, true)
+        Qt.callLater(startYoutubeSort)
       } else if (kind === "playlist" && value === youtubePlaylistId) {
         youtubeTracks = rows
         if (mode === "youtube" && youtubeView === "playlist")
           setYoutubeList("playlist", rows, true)
+        if (youtubeAutoplayId === value) {
+          youtubeAutoplayId = ""
+          if (mode === "youtube" && youtubeView === "playlist" && rows.length > 0) {
+            setSelection(0)
+            playStation(rows[0], "results", rows)
+          }
+        }
+      } else if (kind === "radio" && youtubeRadioSeed && youtubeRadioSeed.videoId === value) {
+        var seed = youtubeRadioSeed
+        youtubeRadioSeed = null
+        if (mode === "youtube") {
+          var queue = [seed].concat(rows.filter(function(row) { return row.uuid !== seed.uuid }))
+          playStation(seed, "results", queue)
+        }
       } else if (kind === "search" && value === youtubeSubmittedQuery) {
         // Only the latest submitted query may fill the bound list; a superseded
         // search must not show its rows under a newer query.
@@ -596,9 +731,11 @@ Item {
     youtubeLoading = false
   }
 
-  function openYoutubePlaylist(playlistId, name) {
+  function openYoutubePlaylist(playlistId, name, autoplay) {
     var id = String(playlistId || "")
     if (!/^[A-Za-z0-9_-]{2,64}$/.test(id)) return
+    if (youtubeView !== "playlist") youtubePlaylistOrigin = youtubeView
+    youtubeAutoplayId = autoplay ? id : ""
     youtubePlaylistId = id
     youtubePlaylistName = String(name || "").slice(0, 160)
     youtubeTracks = []
@@ -752,9 +889,22 @@ Item {
 
   function playSelected(generation) {
     if (!selectedStation) return
-    if (mode === "youtube" && selectedStation.source === "youtube-playlist") {
-      openYoutubePlaylist(selectedStation.playlistId, selectedStation.name)
-      return
+    if (mode === "youtube") {
+      var row = selectedStation
+      if (row.source === "youtube-toggle") {
+        toggleYoutubeShowAll()
+        return
+      }
+      // Choosing a playlist or album plays it; its tracks stay on screen to skip around.
+      if (row.source === "youtube-playlist") {
+        openYoutubePlaylist(row.playlistId, row.name, true)
+        return
+      }
+      // A single song from search continues into its mix instead of stopping.
+      if (row.source === "youtube" && youtubeView === "search") {
+        startYoutubeRadio(row)
+        return
+      }
     }
     playStation(selectedStation, playlistScope(), displayStations, generation)
   }
@@ -1379,6 +1529,28 @@ Item {
   }
 
   RadioProcess {
+    id: youtubeSortProcess
+    property string output: ""
+    property string errorOutput: ""
+    command: []
+    timeoutSeconds: 240
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: youtubeSortProcess.output = text
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: youtubeSortProcess.errorOutput = text
+    }
+    onExited: function(exitCode) {
+      var finished = output
+      output = ""
+      errorOutput = ""
+      root.applyYoutubeSort(exitCode !== 0, finished)
+    }
+  }
+
+  RadioProcess {
     id: worldExpandProcess
     command: []
     stdout: StdioCollector {
@@ -1766,7 +1938,9 @@ Item {
         }
 
         if (event.key === Qt.Key_Escape) {
-          if (root.mode === "youtube" && root.youtubeView !== "library")
+          if (root.mode === "youtube" && root.youtubeView === "playlist")
+            root.leaveYoutubePlaylist()
+          else if (root.mode === "youtube" && root.youtubeView !== "library")
             root.showYoutubeLibrary()
           else
             root.dismiss()
@@ -1802,6 +1976,10 @@ Item {
           event.accepted = true
         } else if (event.key === Qt.Key_M) {
           root.playerAction("mute")
+          event.accepted = true
+        } else if (event.key === Qt.Key_H && root.mode === "youtube"
+            && root.youtubeView === "library") {
+          root.toggleYoutubeShowAll()
           event.accepted = true
         } else if (event.key === Qt.Key_F && root.selectedStation && root.mode !== "youtube") {
           root.toggleFavorite(root.selectedStation.uuid)

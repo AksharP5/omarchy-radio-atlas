@@ -18,7 +18,7 @@ next controls.
 
 ## Features
 
-- Theme-aware YouTube tab: search YouTube Music, or browse your signed-in account's playlists and Liked Music
+- Theme-aware YouTube tab: search YouTube Music playlists, albums, and songs, or browse your signed-in account's music playlists and Liked Music; choosing a playlist or song plays on continuously
 - YouTube results and playlists replace the globe with a large thumbnail and track details while you browse
 - One queue per source; switching between radio and YouTube restarts playback cleanly
 - Kinetic drag rotation that highlights a nearby station when it settles, plus deep wheel and button zoom on a theme-aware globe
@@ -79,8 +79,10 @@ Favorites, listening history, volume, and the selected audio output remain in
 | Globe + / − buttons | Zoom |
 | Click signal | Play station |
 | Click country | Browse country |
-| YouTube tab | Browse your YouTube playlists, or search YouTube Music |
-| Enter on a YouTube playlist | Open its tracks |
+| YouTube tab | Browse your music playlists, or search YouTube Music |
+| Enter on a YouTube playlist or album | Play it and show its tracks; Escape goes back |
+| Enter on a song in YouTube search | Play it, then its YouTube Music mix |
+| H (YouTube library) | Show or hide non-music playlists |
 | `/` | Focus search |
 | Up / Down | Move through stations |
 | Enter | Play selected station |
@@ -165,18 +167,34 @@ reopening Radio Atlas allows expansion to try again.
 ## YouTube Music
 
 The YouTube tab keeps the same window, search field, and player, but replaces
-the globe with a large thumbnail and track details. Its list starts with your
-YouTube library: Liked Music, then the playlists in your Google account.
-`yt-dlp` cannot read the YouTube Music library itself, so this is your full
-YouTube playlist list and can include non-music playlists (podcasts, shows).
-"Liked videos" and "Watch later" are hidden because they are video lists.
-Opening a playlist lists up to 300 tracks, and playing any track queues the
-visible list.
+the globe with a large thumbnail and track details. It is built for choosing
+something and letting it play:
 
-Searches run anonymously through YouTube Music's songs filter and return up to
-30 tracks; unlike playlist tracks, these results carry no duration or uploader.
-Library and
-playlist requests use cookies from the first browser profile that is signed in
+- **Enter on a playlist or album plays it** from the first track and keeps going
+  through every track. Its track list stays on screen, so you can pick a later
+  track to jump ahead; the rest of the playlist continues from there. Escape
+  returns to where you came from (the search results or the library).
+- **Enter on a single song from search plays it, then its YouTube Music mix**
+  (related songs), so it does not stop after one track. If the mix cannot be
+  loaded, the song plays with the visible results instead.
+- **Search** (type, then Enter) lists playlists and albums first, then songs, all
+  from YouTube Music. Searches can take around ten seconds because each
+  playlist or album has to be looked up. Single-track albums are skipped, and
+  song rows carry no duration or uploader.
+- **The library** starts with Liked Music, then your playlists that are music.
+  `yt-dlp` cannot read the YouTube Music library itself, so Radio Atlas looks at
+  the first video of each playlist in your Google account and checks whether
+  YouTube files it under Music. Other playlists (podcasts, shows, tutorials) stay
+  hidden behind a "Show N other playlists" row, or press `H`. The verdicts are
+  cached in `~/.local/share/radio-atlas/youtube-classes.json` for 30 days, so
+  the first load sorts your playlists once (about half a minute for 20) and
+  later loads are instant. Sorting is a heuristic, so a mixed playlist can land
+  on either side; "Liked videos" and "Watch later" are always hidden.
+
+Opening a playlist lists up to 300 tracks.
+
+Searches run anonymously. Library
+and playlist requests use cookies from the first browser profile that is signed in
 to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
 Firefox profiles, remembers the one that worked in `state.json`, and prefers it
 on later requests. Chrome and Chromium profiles require their login keyring to
