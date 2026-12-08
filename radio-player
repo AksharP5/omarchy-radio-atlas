@@ -13,6 +13,7 @@ queue_file="$runtime_dir/playlist.json"
 selection_file="$runtime_dir/play-selection.json"
 status_file="$runtime_dir/status.json"
 pid_file="$runtime_dir/player.pid"
+player_source_file="$runtime_dir/player.source"
 proxy_socket="$runtime_dir/proxy.sock"
 generation_file="$runtime_dir/player.generation"
 log_file="$runtime_dir/mpv.log"
@@ -473,11 +474,25 @@ valid_runtime_array() {
       "$path" >/dev/null 2>&1
 }
 
+# A queue is either Radio Browser streams or YouTube videos. mpv's yt-dlp
+# bridge is enabled only for the latter so radio startup stays untouched.
+queue_source() {
+  jq -r 'if length > 0 and all(.[]; (.source // "") == "youtube")
+    then "youtube" else "radio" end' "$1" 2>/dev/null || printf 'radio\n'
+}
+
+write_player_source() {
+  local source=$1 temporary
+  temporary=$(mktemp "$runtime_dir/source-kind.XXXXXX")
+  printf '%s\n' "$source" > "$temporary"
+  mv "$temporary" "$player_source_file"
+}
+
 refresh_saved_stations() {
   local source_file=$1
   local batches uuids refreshed
   batches=$(jq -r '
-    reduce .[].uuid as $uuid ([""];
+    reduce (.[] | select((.source // "") != "youtube") | .uuid) as $uuid ([""];
       if .[-1] == "" then .[-1] = $uuid
       elif ((.[-1] | length) + ($uuid | length) + 1) <= 4096
       then .[-1] += "," + $uuid
@@ -556,6 +571,25 @@ play_station() {
     exit 4
   fi
 
+  local desired_source current_source=""
+  desired_source=$(queue_source "$temporary_queue")
+  if [[ -s $player_source_file ]]; then
+    read -r current_source < "$player_source_file" || current_source=""
+  elif player_alive && [[ -s $queue_file ]]; then
+    current_source=$(queue_source "$queue_file")
+  fi
+  # A running mpv keeps the yt-dlp setting it was started with, so switching
+  # between radio and YouTube restarts it once instead of reusing the wrong mode.
+  # An unknown current source means the player predates this file; its queue
+  # still identifies the mode, so never restart on a guess.
+  if player_alive && [[ -n $current_source && $desired_source != "$current_source" ]]; then
+    if ! terminate_tracked_player; then
+      rm -f "$temporary_playlist" "$temporary_queue"
+      echo 'Radio player could not switch sources' >&2
+      exit 4
+    fi
+  fi
+
   if ! load_playlist "$temporary_playlist"; then
     # Stop must remain able to cancel startup while saved-state reads wait.
     flock -u 8
@@ -575,6 +609,11 @@ play_station() {
     fi
     mv "$temporary_queue" "$queue_file"
     mv "$temporary_playlist" "$playlist"
+    if ! write_player_source "$desired_source"; then
+      rm -f "$pid_file"
+      echo 'Radio player could not record its source' >&2
+      exit 4
+    fi
     local -a player_arguments=(
       # Limit every decoder and playlist parser before it handles station data.
       env MALLOC_ARENA_MAX=2
@@ -597,7 +636,6 @@ play_station() {
       --network-timeout=30
       --load-unsafe-playlists=no
       --load-scripts=no
-      --ytdl=no
       --volume="$(jq -r '(.volume // 70) | round' <<< "$saved_settings")"
       --volume-max=100
       --input-ipc-server="$socket"
@@ -606,6 +644,11 @@ play_station() {
       --no-terminal
       --really-quiet
     )
+    if [[ $desired_source == youtube ]]; then
+      player_arguments+=(--ytdl --ytdl-format=bestaudio/best)
+    else
+      player_arguments+=(--ytdl=no)
+    fi
     local selected_output
     selected_output=$(jq -r '.output // ""' <<< "$saved_settings")
     if [[ -n $selected_output ]]; then
@@ -640,6 +683,10 @@ play_station() {
   else
     mv "$temporary_queue" "$queue_file"
     mv "$temporary_playlist" "$playlist"
+    if ! write_player_source "$desired_source"; then
+      echo 'Radio player could not record its source' >&2
+      exit 4
+    fi
     send_command '{"command":["script-message","radio-atlas-reload"]}' \
       || { echo 'Radio player could not refresh its station queue' >&2; exit 4; }
     send_command '{"command":["set_property","pause",false]}' \

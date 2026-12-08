@@ -4,10 +4,13 @@
 See [DHH’s announcement on X](https://x.com/dhh/status/2093443941236388051).
 It’s also featured on the [official Omarchy website](https://omarchy.org/).
 
-Explore live radio on a rotatable globe from the Omarchy bar. Click a station
-signal to play it, or click a country to browse its stations. Playback runs in
-`mpv`, with a dedicated MPRIS bridge so `omarchy.media` provides the usual play,
-pause, previous, and next controls.
+Explore live radio on a rotatable globe from the Omarchy bar, and play YouTube
+Music from the same window. Click a station signal to play it, or click a
+country to browse its stations. Switch to the YouTube tab to search, or to
+browse the playlists and liked music from the YouTube account signed in to your
+browser. Playback runs in `mpv`—through `yt-dlp` for YouTube—with a dedicated
+MPRIS bridge so `omarchy.media` provides the usual play, pause, previous, and
+next controls.
 
 [View Radio Atlas on the Omarchy Plugin Marketplace](https://omarchyplugins.com/plugin.html?id=akshar.radio-atlas)
 
@@ -15,6 +18,9 @@ pause, previous, and next controls.
 
 ## Features
 
+- Theme-aware YouTube tab: search YouTube Music, or browse your signed-in account's playlists and Liked Music
+- YouTube results and playlists replace the globe with a large thumbnail and track details while you browse
+- One queue per source; switching between radio and YouTube restarts playback cleanly
 - Kinetic drag rotation that highlights a nearby station when it settles, plus deep wheel and button zoom on a theme-aware globe
 - A fast cached world view that progressively adds thousands of stations and keeps the session catalog when closed
 - Country stations stay on the session globe and take priority over background signals
@@ -41,9 +47,13 @@ omarchy plugin add https://github.com/AksharP5/omarchy-radio-atlas.git --enable
 
 Radio Atlas uses `bubblewrap`, `curl`, `iproute2`, `jq`, `mpv`, `python`,
 `python-dbus`, `python-gobject`, `socat`, `coreutils`, and `util-linux`. These
-packages ship with Omarchy, including `python-dbus` through `uwsm`. Radio Atlas
-provides its own MPRIS controls and disables automatic mpv script loading for
-this player instance.
+packages ship with Omarchy, including `python-dbus` through `uwsm`. YouTube
+Music also needs `yt-dlp` and a browser where you are signed in to YouTube.
+Chrome and Chromium profiles are unlocked through the system keyring, so the
+`secretstorage` Python package is needed for those browsers; Firefox needs
+nothing extra.
+Radio Atlas provides its own MPRIS controls and disables automatic mpv script
+loading for this player instance.
 Search pasting uses `wl-paste` from `wl-clipboard`. Track copying uses the shell's
 clipboard directly.
 
@@ -69,6 +79,8 @@ Favorites, listening history, volume, and the selected audio output remain in
 | Globe + / − buttons | Zoom |
 | Click signal | Play station |
 | Click country | Browse country |
+| YouTube tab | Browse your YouTube playlists, or search YouTube Music |
+| Enter on a YouTube playlist | Open its tracks |
 | `/` | Focus search |
 | Up / Down | Move through stations |
 | Enter | Play selected station |
@@ -78,7 +90,7 @@ Favorites, listening history, volume, and the selected audio output remain in
 | `+` / `-` | Raise or lower radio volume |
 | `M` | Mute or unmute |
 | Speaker icon | Choose the audio output |
-| Tab / Shift+Tab, then Enter or Space | Navigate and activate controls, including World / Favorites / Recent |
+| Tab / Shift+Tab, then Enter or Space | Navigate and activate controls, including World / Favorites / Recent / YouTube |
 | `?` | Show or hide controls |
 | Escape | Dismiss the output menu, hide controls, clear search, or close |
 
@@ -149,6 +161,28 @@ visible list and playback changes before the save finishes.
 Theme colors update the globe immediately. Background station expansion stops
 after three consecutive attempts add no stations, including failed requests;
 reopening Radio Atlas allows expansion to try again.
+
+## YouTube Music
+
+The YouTube tab keeps the same window, search field, and player, but replaces
+the globe with a large thumbnail and track details. Its list starts with your
+YouTube library: Liked Music, Watch later, Liked videos, Favorites, and your
+playlists. Opening a playlist lists up to 300 tracks, and playing any track
+queues the visible list.
+
+Searches run anonymously through `yt-dlp` and return 30 results. Library and
+playlist requests use cookies from the first browser profile that is signed in
+to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
+Firefox profiles, remembers the one that worked in `state.json`, and prefers it
+on later requests. Chrome and Chromium profiles require their login keyring to
+be unlocked, normally by being signed in to the desktop session.
+
+YouTube playback stays inside the sandboxed mpv session, with mpv's `yt-dlp`
+integration set to `bestaudio`. Radio queues keep `--ytdl=no`. Switching between
+a radio station and a YouTube track stops the old player session once and starts
+the new one, so the two kinds of queue are never mixed. Favorites and history
+remain radio-only, so they cannot start a mixed queue. YouTube lists are not
+saved to disk; they are fetched again when the panel opens.
 
 ## Audio outputs and AirPlay
 
@@ -225,6 +259,13 @@ size- and record-limited before they reach the shell. Radio Atlas still connects
 directly to third-party stations; HTTP streams are unencrypted. Only play
 stations you trust.
 
+YouTube search and library requests go to YouTube through `yt-dlp`. For the
+library, the cookies of the browser profile that works are handed to `yt-dlp`
+on your machine; Radio Atlas saves only the profile name, never the cookies.
+Search works without cookies. YouTube thumbnails come from `i.ytimg.com` and
+are shown in the panel and, through the same bounded artwork downloader as
+station logos, in desktop media controls.
+
 Map geometry comes from public-domain Natural Earth data.
 
 Station artwork is downloaded once per URL into
@@ -290,6 +331,17 @@ station records would exceed the snapshot size limit. Favoriting saves only the
 chosen station. Successful background history updates preserve failed Favorite
 warnings, and loading saved stations preserves failed update warnings.
 
+If YouTube search fails, check that `yt-dlp` is installed and on the shell's
+`PATH`. If the library asks for a signed-in browser, open
+`https://music.youtube.com` in Chrome, Chromium, or Firefox, sign in, and unlock
+the login keyring. Chrome and Chromium cookie decryption needs the
+`secretstorage` Python package; Firefox does not. The working profile is
+remembered in `state.json` as `youtubeBrowser`. To make Radio Atlas try again
+from scratch, stop the player, remove that field, and open the YouTube tab.
+Library requests can take longer than radio requests; the helper gives up on a
+single `yt-dlp` call after 45 seconds and the panel allows 4 minutes for all
+browser attempts.
+
 <a href="https://www.greptile.com/?utm_source=oss_badge&amp;utm_medium=readme&amp;utm_campaign=greptile_for_open_source">
   <img src="https://www.greptile.com/badge.svg" alt="Greptile: The War on Bugs" width="100%">
 </a>
@@ -310,6 +362,7 @@ that job requires its dependencies and cannot skip the test.
 
 ```bash
 python3 tests/headless.test.py
+python3 tests/youtube.test.py
 python3 tests/audio-output.test.py --require-dependencies
 qmllint -I /usr/share/omarchy/shell BarWidget.qml Globe.qml RadioAtlas.qml
 ```

@@ -5,7 +5,7 @@
   "version": "0.2.0",
   "author": "Akshar Patel",
   "license": "MIT",
-  "description": "Explore live radio on a rotatable globe and play stations through Omarchy's media controls.",
+  "description": "Explore live radio on a rotatable globe and play YouTube Music through Omarchy's media controls.",
   "homepage": "https://github.com/AksharP5/omarchy-radio-atlas",
   "repository": "https://github.com/AksharP5/omarchy-radio-atlas",
   "keywords": [
@@ -13,6 +13,7 @@
     "world",
     "globe",
     "music",
+    "youtube",
     "mpris"
   ],
   "kinds": [
@@ -26,7 +27,7 @@
   },
   "barWidget": {
     "displayName": "Radio Atlas",
-    "description": "Open the world radio globe",
+    "description": "Open the world radio globe and YouTube Music",
     "category": "Media",
     "allowMultiple": false,
     "defaultSection": "left"

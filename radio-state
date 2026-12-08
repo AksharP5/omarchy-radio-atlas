@@ -31,7 +31,9 @@ valid_state_file() {
         and ((.volume // 70) | type == "number")
         and ((.volume // 70) >= 0 and (.volume // 70) <= 100)
         and ((.output // "") | type == "string")
-        and ((.output // "") | test("^([A-Za-z0-9._:+-]{0,160})$")))
+        and ((.output // "") | test("^([A-Za-z0-9._:+-]{0,160})$"))
+        and ((.youtubeBrowser // "") | type == "string")
+        and ((.youtubeBrowser // "") | test("^([A-Za-z0-9+._-]{0,80})$")))
     ' "$path" >/dev/null 2>&1
 }
 
@@ -138,6 +140,22 @@ write_output() {
   mv "$temporary" "$state_file"
 }
 
+# The browser profile with a working YouTube login; empty uses anonymous search.
+write_youtube_browser() {
+  local browser=${1-} LC_ALL=C
+  [[ $browser =~ ^[A-Za-z0-9+._-]{0,80}$ ]] \
+    || { echo 'Invalid YouTube browser' >&2; exit 2; }
+  local temporary
+  temporary=$(mktemp "$state_dir/state.XXXXXX")
+  jq -c --arg browser "$browser" '.youtubeBrowser = $browser' "$state_file" > "$temporary"
+  if ! file_within_limit "$temporary"; then
+    rm -f "$temporary"
+    echo 'Radio Atlas could not save the YouTube browser safely' >&2
+    return 4
+  fi
+  mv "$temporary" "$state_file"
+}
+
 action=${1:-get}
 if [[ $action == played ]]; then
   uuid=${2:-}
@@ -187,6 +205,9 @@ case "$action" in
     ;;
   output)
     write_output "${2:-}"
+    ;;
+  youtube-browser)
+    write_youtube_browser "${2:-}"
     ;;
   *)
     echo "Unknown action: $action" >&2

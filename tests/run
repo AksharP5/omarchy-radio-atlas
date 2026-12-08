@@ -40,6 +40,7 @@ node "$project_dir/tests/search-queue.test.mjs"
 node "$project_dir/tests/country-refresh.test.mjs"
 python3 "$project_dir/tests/fetch-cleanup.test.py"
 python3 "$project_dir/tests/fetch-normalization.test.py"
+python3 "$project_dir/tests/youtube.test.py"
 python3 "$project_dir/tests/country-watcher.test.py"
 node "$project_dir/tests/expansion.test.mjs"
 node "$project_dir/tests/selection.test.mjs"
@@ -264,6 +265,26 @@ rg -Fq 'setpriv --pdeathsig TERM socat TCP4-LISTEN:18765' \
   "$project_dir/radio-sandbox"
 rg -Fq 'bwrap --unshare-net --unshare-pid --die-with-parent' \
   "$project_dir/radio-session"
+rg -Fq 'readonly property string youtubePath' "$project_dir/RadioAtlas.qml"
+rg -q 'function showYoutube()' "$project_dir/RadioAtlas.qml"
+rg -q 'function startYoutube(' "$project_dir/RadioAtlas.qml"
+rg -q 'function openYoutubePlaylist(' "$project_dir/RadioAtlas.qml"
+rg -Fq '[youtubePath, kind]' "$project_dir/RadioAtlas.qml"
+rg -Fq 'row.uuid.length <= 160' "$project_dir/RadioAtlas.qml"
+rg -Fq 'id: youtubeTab' "$project_dir/RadioAtlas.qml"
+rg -Fq 'id: youtubePane' "$project_dir/RadioAtlas.qml"
+sed -n '/function toggleFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | rg -Fq 'RadioModel.isYoutubeUuid(uuid)'
+sed -n '/function playlistScope/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | rg -Fq 'RadioModel.isYoutubeUuid(value)'
+sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | rg -Fq 'if (!RadioModel.isYoutubeUuid(nextPlayingUuid)) recordPlayed(nextPlayingUuid)'
+assert_no_match 'youtube|YouTube' "$project_dir/radio-fetch"
+rg -Fq '"ytsearch"' "$project_dir/radio-youtube"
+rg -Fq 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
+rg -Fq 'cookies-from-browser' "$project_dir/radio-youtube"
+rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
+rg -Fq 'player_arguments+=(--ytdl=no)' "$project_dir/radio-player"
 
 test_root=$(mktemp -d -t 'radio-atlas-test,XXXXXX')
 listener_pid=""
