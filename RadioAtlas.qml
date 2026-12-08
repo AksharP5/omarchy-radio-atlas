@@ -55,6 +55,8 @@ Item {
   property string youtubeAutoplayId: ""
   // A song chosen from search results starts its mix once the mix arrives.
   property var youtubeRadioSeed: null
+  property string youtubeRadioQuery: ""
+  readonly property bool youtubeRadioPending: youtubeRadioSeed !== null || youtubeRadioQuery !== ""
   property string youtubePlaylistOrigin: "library"
   readonly property string youtubeToggleUuid: "7974783a746f67676c65"
   property string activeCountryCode: ""
@@ -241,6 +243,8 @@ Item {
         { input: "R", action: "Tune randomly" },
         { input: "F", action: "Favorite selected station" },
         { input: "H", action: "YouTube: show or hide non-music playlists" },
+        { input: "S", action: "YouTube: radio from the selected song" },
+        { input: "SHIFT+ENTER", action: "YouTube: radio from the search box" },
         { input: "M", action: "Mute or unmute" },
         { input: "+ / -", action: "Change volume" },
         { input: "ESC", action: "Back, clear, or close" },
@@ -625,6 +629,14 @@ Item {
     startYoutubeSort()
   }
 
+  function startYoutubeSearchRadio(text) {
+    var query = String(text || "").trim()
+    if (!query) return
+    youtubeRadioQuery = query
+    youtubeError = ""
+    startYoutube("searchradio", query)
+  }
+
   function startYoutubeRadio(row) {
     if (!row || typeof row.videoId !== "string") return
     youtubeRadioSeed = row
@@ -671,6 +683,10 @@ Item {
 
     if (failure || rows === null) {
       if (kind === "playlist") youtubeAutoplayId = ""
+      if (kind === "searchradio" && value === youtubeRadioQuery) {
+        youtubeRadioQuery = ""
+        playerError = "Could not start radio for that search"
+      }
       if (kind === "radio" && youtubeRadioSeed && youtubeRadioSeed.videoId === value) {
         // No mix available: fall back to playing the song with the visible list.
         var fallbackSeed = youtubeRadioSeed
@@ -706,6 +722,9 @@ Item {
             playStation(rows[0], "results", rows)
           }
         }
+      } else if (kind === "searchradio" && value === youtubeRadioQuery) {
+        youtubeRadioQuery = ""
+        if (mode === "youtube" && rows.length > 0) playStation(rows[0], "results", rows)
       } else if (kind === "radio" && youtubeRadioSeed && youtubeRadioSeed.videoId === value) {
         var seed = youtubeRadioSeed
         youtubeRadioSeed = null
@@ -1977,6 +1996,11 @@ Item {
         } else if (event.key === Qt.Key_M) {
           root.playerAction("mute")
           event.accepted = true
+        } else if (event.key === Qt.Key_S && root.mode === "youtube" && root.selectedStation
+            && root.selectedStation.source === "youtube"
+            && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+          root.startYoutubeRadio(root.selectedStation)
+          event.accepted = true
         } else if (event.key === Qt.Key_H && root.mode === "youtube"
             && root.youtubeView === "library") {
           root.toggleYoutubeShowAll()
@@ -2043,6 +2067,11 @@ Item {
           onAccepted: {
             searchDebounce.stop()
             root.search(text)
+          }
+          onAlternateAccepted: {
+            searchDebounce.stop()
+            if (root.mode === "youtube") root.startYoutubeSearchRadio(text)
+            else root.search(text)
           }
         }
 
@@ -2238,9 +2267,10 @@ Item {
               anchors.right: parent.right
               anchors.top: youtubeDetailTitle.bottom
               anchors.topMargin: Style.spacing.xs
-              text: youtubePane.row ? youtubePane.rowMeta
-                : (root.youtubeLoading ? "Loading your library…"
-                  : "Search above or choose a playlist.")
+              text: root.youtubeRadioPending ? "Starting radio…"
+                : (youtubePane.row ? youtubePane.rowMeta
+                  : (root.youtubeLoading ? "Loading your library…"
+                    : "Search above or choose a playlist."))
               textFormat: Text.PlainText
               color: root.dim
               font.family: Style.font.menuFamily

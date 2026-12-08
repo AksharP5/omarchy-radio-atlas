@@ -218,12 +218,94 @@ class HelperTest(unittest.TestCase):
     def test_radio_lists_the_songs_mix(self):
         result, calls = self.routed([
             ("RDAMVM", {"stdout": self.lines(
-                {"id": VIDEO_ID, "title": "Seed"}, {"id": "bEWmfMJGiN4", "title": "Next"})}),
+                {"id": VIDEO_ID, "title": "Seed"}, {"id": "bEWmfMJGiN4", "title": "Next"},
+                {"id": "yAKhdhUYPqE", "title": "After"})}),
         ], "radio", VIDEO_ID)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([row["name"] for row in json.loads(result.stdout)], ["Seed", "Next"])
+        self.assertEqual([row["name"] for row in json.loads(result.stdout)],
+                         ["Seed", "Next", "After"])
         self.assertIn("https://music.youtube.com/watch?v=%s&list=RDAMVM%s" % (VIDEO_ID, VIDEO_ID),
                       calls)
+
+    def test_search_radio_starts_with_the_top_songs_then_interleaved_mixes(self):
+        first, second, third = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
+        result, calls = self.routed([
+            ("#songs", {"stdout": self.lines(
+                {"id": first, "title": "Top Fado"}, {"id": second, "title": "Second Fado"},
+                {"id": third, "title": "Third Fado"})}),
+            ("RDAMVM" + first, {"stdout": self.lines(
+                {"id": first, "title": "Top Fado"}, {"id": "ddddddddddd", "title": "Drifted"},
+                {"id": "ggggggggggg", "title": "Drifted Again"})}),
+            ("RDAMVM" + second, {"stdout": self.lines(
+                {"id": second, "title": "Second Fado"}, {"id": "eeeeeeeeeee", "title": "Fado Two"},
+                {"id": "hhhhhhhhhhh", "title": "Fado Four"})}),
+            ("RDAMVM" + third, {"stdout": self.lines(
+                {"id": third, "title": "Third Fado"}, {"id": "fffffffffff", "title": "Fado Three"},
+                {"id": "iiiiiiiiiii", "title": "Fado Five"})}),
+        ], "searchradio", "fado")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = [row["name"] for row in json.loads(result.stdout)]
+        self.assertEqual(names, ["Top Fado", "Second Fado", "Third Fado",
+                                 "Drifted", "Fado Two", "Fado Three",
+                                 "Drifted Again", "Fado Four", "Fado Five"])
+        self.assertIn("https://music.youtube.com/search?q=fado#songs", calls)
+
+    def test_search_radio_keeps_going_when_a_mix_fails(self):
+        first, second = "aaaaaaaaaaa", "bbbbbbbbbbb"
+        result, _ = self.routed([
+            ("#songs", {"stdout": self.lines(
+                {"id": first, "title": "Top"}, {"id": second, "title": "Second"})}),
+            ("RDAMVM" + first, {"exit": 1, "stderr": "ERROR: broken\n"}),
+            ("RDAMVM" + second, {"stdout": self.lines(
+                {"id": second, "title": "Second"}, {"id": "eeeeeeeeeee", "title": "More"},
+                {"id": "fffffffffff", "title": "Even More"})}),
+        ], "searchradio", "fado")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["name"] for row in json.loads(result.stdout)],
+                         ["Top", "Second", "More", "Even More"])
+
+    def test_search_radio_falls_back_to_the_songs_when_no_mix_comes_back(self):
+        result, _ = self.routed([
+            ("#songs", {"stdout": self.lines(
+                {"id": "aaaaaaaaaaa", "title": "Top"}, {"id": "bbbbbbbbbbb", "title": "Second"})}),
+            ("RDAMVM", {"exit": 1, "stderr": "ERROR: broken\n"}),
+        ], "searchradio", "fado")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["name"] for row in json.loads(result.stdout)], ["Top", "Second"])
+
+    def test_search_radio_without_matches_is_an_error(self):
+        result, _ = self.routed([("#songs", {"stdout": ""})], "searchradio", "zzzz")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("No songs match", result.stderr)
+
+    def test_search_radio_rejects_empty_text(self):
+        result = self.run_helper([], "searchradio", "  ")
+        self.assertEqual(result.returncode, 2)
+
+    def test_a_mix_with_only_the_seed_counts_as_a_failure(self):
+        result, _ = self.routed([
+            ("RDAMVM", {"stdout": self.lines({"id": VIDEO_ID, "title": "Seed"})}),
+        ], "radio", VIDEO_ID)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("did not return a mix", result.stderr)
+
+    def test_mixes_try_the_signed_in_browser_before_going_anonymous(self):
+        attempts = []
+
+        def operation(browser):
+            attempts.append(browser)
+            raise youtube.YoutubeError("no", 3)
+
+        with mock.patch.object(youtube, "configured_browser", return_value="chrome"), \
+                mock.patch.object(youtube, "browser_candidates", return_value=["firefox"]), \
+                mock.patch.object(youtube, "remember_browser"):
+            with self.assertRaises(youtube.YoutubeError):
+                youtube.with_browser(operation, anonymous_last=True)
+            self.assertEqual(attempts, ["chrome", "firefox", ""])
+            attempts.clear()
+            with self.assertRaises(youtube.YoutubeError):
+                youtube.with_browser(operation)
+            self.assertEqual(attempts, ["", "chrome", "firefox"])
 
     def test_radio_rejects_unsafe_ids(self):
         result = self.run_helper([], "radio", "../etc")

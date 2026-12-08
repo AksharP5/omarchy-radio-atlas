@@ -7,6 +7,7 @@ Commands:
   classify IDS       Sort playlists (comma-separated ids) into music or not.
   playlist PLAYLIST  List one playlist's tracks (including the special "LM").
   radio VIDEO        List a song's YouTube Music mix, for continuous playback.
+  searchradio QUERY  The top song for a search, followed by its mix.
 
 Everything printed on stdout is a bounded JSON array. Diagnostics go to stderr.
 Cookies are read from the first browser profile whose YouTube login works; the
@@ -32,6 +33,10 @@ SEARCH_PLAYLISTS = 5
 SEARCH_ALBUMS = 4
 MIN_ALBUM_TRACKS = 3
 MAX_RADIO_ITEMS = 50
+MIN_MIX_ITEMS = 3
+SEARCH_RADIO_SONGS = 15
+SEARCH_RADIO_SEEDS = 3
+MAX_SEARCH_RADIO = 60
 MAX_CLASSIFY = 40
 CLASSIFY_WORKERS = 6
 CLASSES_TTL_SECONDS = 30 * 24 * 3600
@@ -464,11 +469,14 @@ def cap_attempts(browsers):
     return kept
 
 
-def with_browser(operation, *, require_browser=False):
+def with_browser(operation, *, require_browser=False, anonymous_last=False):
     configured = configured_browser()
     candidates = ([configured] if configured else []) + browser_candidates()
     attempts = cap_attempts(candidates)
-    if not require_browser:
+    if anonymous_last:
+        # Mixes are unreliable without a login, so the signed-in browser goes first.
+        attempts.append("")
+    elif not require_browser:
         attempts.insert(0, "")
     last_error = None
     setup_error = None
@@ -580,14 +588,68 @@ def search(query):
     return with_browser(lambda browser: search_rows(query, browser))
 
 
+def mix_rows(video_id, browser=""):
+    rows = tracks("https://music.youtube.com/watch?v=" + video_id
+                  + "&list=RDAMVM" + video_id, MAX_RADIO_ITEMS, browser)
+    if len(rows) < MIN_MIX_ITEMS:
+        # YouTube sometimes answers a mix request with just the seed.
+        raise YoutubeError("YouTube did not return a mix for that song.", 3)
+    return rows
+
+
 def radio(video_id):
     video_id = str(video_id or "").strip()
     if not VIDEO_ID.match(video_id):
         raise YoutubeError("Invalid YouTube track.", 2)
     # YouTube Music's song mix: an endless-feeling list of related songs.
-    target = ("https://music.youtube.com/watch?v=" + video_id
-              + "&list=RDAMVM" + video_id)
-    return with_browser(lambda browser: tracks(target, MAX_RADIO_ITEMS, browser))
+    return with_browser(lambda browser: mix_rows(video_id, browser), anonymous_last=True)
+
+
+def search_radio(query):
+    """A stream for a search: its top songs, then the mixes of the top few songs.
+
+    One song's mix can drift away from the topic (a pop song titled "Fado"), so
+    several are interleaved and the search's own songs, which are on topic by
+    definition, come first.
+    """
+    query = clean_text(query, 128)
+    if not query:
+        raise YoutubeError("Search text is empty.", 2)
+
+    def build(browser):
+        base = "https://music.youtube.com/search?q=" + quote_plus(query)
+        return tracks(base + "#songs", SEARCH_RADIO_SONGS, browser)
+
+    songs = with_browser(build)
+    if not songs:
+        raise YoutubeError("No songs match that search.", 3)
+    seeds = songs[:SEARCH_RADIO_SEEDS]
+
+    def mixes_for(browser):
+        def mix(seed):
+            return optional(lambda: mix_rows(seed["videoId"], browser))
+
+        with ThreadPoolExecutor(max_workers=len(seeds)) as pool:
+            found = list(pool.map(mix, seeds))
+        if not any(found):
+            raise YoutubeError("YouTube did not return a mix for that search.", 3)
+        return found
+
+    try:
+        mixes = with_browser(mixes_for, anonymous_last=True)
+    except YoutubeError:
+        mixes = []
+
+    queue = list(songs)
+    seen = {row["uuid"] for row in queue}
+    for position in range(MAX_RADIO_ITEMS):
+        for rows in mixes:
+            if position < len(rows) and rows[position]["uuid"] not in seen:
+                seen.add(rows[position]["uuid"])
+                queue.append(rows[position])
+        if len(queue) >= MAX_SEARCH_RADIO:
+            break
+    return queue[:MAX_SEARCH_RADIO]
 
 
 def classes_path():
@@ -748,6 +810,8 @@ def main():
             rows = search(sys.argv[2] if len(sys.argv) > 2 else "")
         elif action == "radio":
             rows = radio(sys.argv[2] if len(sys.argv) > 2 else "")
+        elif action == "searchradio":
+            rows = search_radio(sys.argv[2] if len(sys.argv) > 2 else "")
         elif action == "classify":
             rows = classify(sys.argv[2] if len(sys.argv) > 2 else "")
         elif action == "library":

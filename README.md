@@ -83,6 +83,8 @@ Favorites, listening history, volume, and the selected audio output remain in
 | Enter on a YouTube playlist or album | Play it and show its tracks; Escape goes back |
 | Enter on a song in YouTube search | Play it, then its YouTube Music mix |
 | H (YouTube library) | Show or hide non-music playlists |
+| S (YouTube song) | Radio from the selected song |
+| Shift+Enter (search box) | Radio from the search |
 | `/` | Focus search |
 | Up / Down | Move through stations |
 | Enter | Play selected station |
@@ -177,6 +179,13 @@ something and letting it play:
 - **Enter on a single song from search plays it, then its YouTube Music mix**
   (related songs), so it does not stop after one track. If the mix cannot be
   loaded, the song plays with the visible results instead.
+- **`S` starts a radio from the selected song**, in a playlist, Liked Music, or
+  search results: that song, then its mix (about 40 to 50 tracks). It replaces
+  the current queue.
+- **Shift+Enter in the search box starts a radio from the search**: the search's
+  top songs followed by the mixes of its top three songs, interleaved so one
+  song whose mix wanders off-topic cannot take over (up to 60 tracks, about six
+  seconds to start).
 - **Search** (type, then Enter) lists playlists and albums first, then songs, all
   from YouTube Music. Searches can take around ten seconds because each
   playlist or album has to be looked up. Single-track albums are skipped, and
@@ -193,7 +202,8 @@ something and letting it play:
 
 Opening a playlist lists up to 300 tracks.
 
-Searches run anonymously. Library
+Searches run anonymously. Mixes use your signed-in browser when one is available,
+because YouTube serves them unreliably to anonymous requests. Library
 and playlist requests use cookies from the first browser profile that is signed in
 to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
 Firefox profiles, remembers the one that worked in `state.json`, and prefers it

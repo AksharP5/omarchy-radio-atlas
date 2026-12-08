@@ -5,7 +5,7 @@ import vm from "node:vm"
 const source = fs.readFileSync(new URL("../RadioAtlas.qml", import.meta.url), "utf8")
 const names = ["youtubeLibraryDisplay", "toggleYoutubeShowAll", "setYoutubeList", "showYoutubeLibrary",
   "leaveYoutubePlaylist", "startYoutubeSort", "applyYoutubeSort", "startYoutubeRadio", "startYoutube",
-  "applyYoutubeRows", "openYoutubePlaylist", "playSelected", "playlistScope"]
+  "applyYoutubeRows", "startYoutubeSearchRadio", "openYoutubePlaylist", "playSelected", "playlistScope"]
 const functions = names.map(name => {
   const match = source.match(new RegExp("  function " + name + "\\([\\s\\S]*?\\n  \\}"))
   assert.ok(match, name + " is missing from RadioAtlas.qml")
@@ -29,7 +29,8 @@ function session() {
     mode: "youtube", youtubeView: "library", youtubeLibrary: [], youtubeLibraryLoaded: true,
     youtubeShowAll: false, youtubeSorting: false, youtubeToggleUuid: TOGGLE,
     youtubeResults: [], youtubeTracks: [], youtubePlaylistId: "", youtubePlaylistName: "",
-    youtubeAutoplayId: "", youtubeRadioSeed: null, youtubePlaylistOrigin: "library",
+    youtubeAutoplayId: "", youtubeRadioSeed: null, youtubeRadioQuery: "", playerError: "",
+    youtubePlaylistOrigin: "library",
     youtubeError: "", youtubeLoading: false, youtubePendingRequest: null,
     youtubeSubmittedQuery: "", youtubePath: "/radio-youtube",
     selectedStation: null, keyboardSelectionVisible: false,
@@ -200,6 +201,47 @@ const names_ = rows => Array.from(rows, row => row.name)
   context.applyYoutubeSort(true, "")
   assert.equal(context.youtubeLibrary[0].music, null)
   assert.equal(context.youtubeSorting, false)
+}
+
+// "Radio from this song" works on a track inside a playlist and replaces its queue.
+{
+  const { context, played, processes } = session()
+  const tracks = [song("aaaaaaaaaaa", "One"), song("bbbbbbbbbbb", "Two")]
+  context.youtubeView = "playlist"
+  context.youtubeTracks = tracks
+  context.setSelection(1)
+  context.startYoutubeRadio(context.selectedStation)
+  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "radio", "bbbbbbbbbbb"])
+  context.applyYoutubeRows("radio", "bbbbbbbbbbb", false, JSON.stringify([
+    song("bbbbbbbbbbb", "Two"), song("ccccccccccc", "Similar")]), "")
+  assert.equal(played.length, 1)
+  assert.deepEqual(names_(played[0].stations), ["Two", "Similar"])
+}
+
+// "Radio from this search" plays the returned stream; a stale or failed one does not.
+{
+  const { context, played, processes } = session()
+  context.startYoutubeSearchRadio("  fado  ")
+  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "searchradio", "fado"])
+  assert.equal(context.youtubeRadioQuery, "fado")
+  context.applyYoutubeRows("searchradio", "other", false,
+    JSON.stringify([song("aaaaaaaaaaa", "Stale")]), "")
+  assert.equal(played.length, 0)
+  context.youtubeProcess.active = false
+  context.applyYoutubeRows("searchradio", "fado", false, JSON.stringify([
+    song("aaaaaaaaaaa", "One"), song("bbbbbbbbbbb", "Two")]), "")
+  assert.equal(played.length, 1)
+  assert.deepEqual(names_(played[0].stations), ["One", "Two"])
+  assert.equal(context.youtubeRadioQuery, "")
+
+  context.youtubeProcess.active = false
+  context.startYoutubeSearchRadio("zzzz")
+  context.applyYoutubeRows("searchradio", "zzzz", true, "", "radio-youtube: No songs match that search.")
+  assert.equal(played.length, 1)
+  assert.equal(context.youtubeRadioQuery, "")
+  assert.equal(context.playerError, "Could not start radio for that search")
+  context.startYoutubeSearchRadio("   ")
+  assert.equal(context.youtubeRadioQuery, "")
 }
 
 console.log("YouTube flow tests passed")
