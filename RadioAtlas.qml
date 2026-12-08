@@ -45,6 +45,9 @@ Item {
   readonly property bool sourceLoading: mode === "youtube" ? youtubeLoading : fetching
   property string youtubeError: ""
   property var youtubePendingRequest: null
+  // The query last submitted with Enter. Responses are matched against this, not
+  // the editable box, so typing after submitting does not discard the results.
+  property string youtubeSubmittedQuery: ""
   property string activeCountryCode: ""
   property string activeCountryName: ""
   property string browsedCountryCode: ""
@@ -575,9 +578,8 @@ Item {
         youtubeTracks = rows
         if (mode === "youtube" && youtubeView === "playlist")
           setYoutubeList("playlist", rows, true)
-      } else if (kind === "search"
-          && String(searchField.text || "").trim() === value) {
-        // Only the query still in the box may fill the bound list; a superseded
+      } else if (kind === "search" && value === youtubeSubmittedQuery) {
+        // Only the latest submitted query may fill the bound list; a superseded
         // search must not show its rows under a newer query.
         youtubeResults = rows
         if (mode === "youtube" && youtubeView === "search")
@@ -614,6 +616,7 @@ Item {
       return
     }
     if (searchField.text !== query) searchField.text = query
+    youtubeSubmittedQuery = query
     youtubeError = ""
     youtubeResults = []
     setYoutubeList("search", [])
@@ -1098,7 +1101,7 @@ Item {
     if (mode === "youtube") {
       if (youtubeError) return youtubeError
       if (youtubeView === "search")
-        return "No YouTube results match “" + String(searchField.text || "").trim() + "”."
+        return "No YouTube results match “" + youtubeSubmittedQuery + "”."
       if (youtubeView === "playlist") return "No tracks were found in this playlist."
       return "Search YouTube Music, or sign in to YouTube in your browser to browse playlists."
     }

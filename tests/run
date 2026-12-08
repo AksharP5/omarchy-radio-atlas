@@ -286,6 +286,7 @@ rg -Fq 'cookies-from-browser' "$project_dir/radio-youtube"
 rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
 rg -Fq 'player_arguments+=(--ytdl=no)' "$project_dir/radio-player"
 rg -Fq 'readonly property bool sourceLoading' "$project_dir/RadioAtlas.qml"
+rg -Fq 'value === youtubeSubmittedQuery' "$project_dir/RadioAtlas.qml"
 rg -Fq 'UNAVAILABLE_TITLES' "$project_dir/radio-youtube"
 rg -Fq 'forward_termination' "$project_dir/radio-youtube"
 
