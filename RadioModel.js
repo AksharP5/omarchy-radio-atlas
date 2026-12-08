@@ -660,6 +660,16 @@ function isYoutubeUuid(uuid) {
   return /^79743a[0-9a-f]{22}$/.test(String(uuid || ""))
 }
 
+// The 11-character video id inside a synthetic track uuid, or "".
+function youtubeVideoId(uuid) {
+  if (!isYoutubeUuid(uuid)) return ""
+  var text = String(uuid)
+  var id = ""
+  for (var i = 6; i < text.length; i += 2)
+    id += String.fromCharCode(parseInt(text.substr(i, 2), 16))
+  return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : ""
+}
+
 function isYoutubePlaylistUuid(uuid) {
   return /^7974703a[0-9a-f]{4,128}$/.test(String(uuid || ""))
 }

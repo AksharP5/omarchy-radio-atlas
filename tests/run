@@ -299,9 +299,9 @@ rg -Fq 'signal alternateAccepted()' "$project_dir/SearchField.qml"
 rg -Fq '"searchradio"' "$project_dir/radio-youtube"
 rg -Fq 'openYoutubePlaylist(row.playlistId, row.name, true)' "$project_dir/RadioAtlas.qml"
 rg -Fq 'youtubeAutoplayId === value' "$project_dir/RadioAtlas.qml"
-rg -Fq '"RDAMVM"' "$project_dir/radio-youtube"
+rg -Fq 'list=RDAMVM' "$project_dir/radio-youtube"
 rg -Fq '#featured_playlists' "$project_dir/radio-youtube"
-rg -Fq 'forward_termination' "$project_dir/radio-youtube"
+rg -Fq 'def cancel_all(' "$project_dir/radio-youtube"
 
 test_root=$(mktemp -d -t 'radio-atlas-test,XXXXXX')
 listener_pid=""

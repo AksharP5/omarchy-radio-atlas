@@ -149,6 +149,13 @@ Item {
     RadioModel.mergeGeoStations(worldStations, displayStations, countries)
   readonly property var youtubeDetailRow: {
     var row = selectedStation
+    // A radio plays tracks that are not in the visible list; show the one playing
+    // instead of whichever row happens to be highlighted.
+    if (playerRunning && !playerStopped && playingStation
+        && RadioModel.isYoutubeUuid(playingStation.uuid)
+        && (!row || row.source === "youtube")
+        && RadioModel.indexByUuid(displayStations, playingStation.uuid) < 0)
+      return playingStation
     if (row && root.isYoutubeRow(row)) return row
     if (playingStation && root.isYoutubeRow(playingStation)) return playingStation
     return null
@@ -160,7 +167,8 @@ Item {
       return row.favicon
     if (typeof row.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(row.videoId))
       return "https://i.ytimg.com/vi/" + row.videoId + "/hqdefault.jpg"
-    return ""
+    var derived = RadioModel.youtubeVideoId(row.uuid)
+    return derived ? "https://i.ytimg.com/vi/" + derived + "/hqdefault.jpg" : ""
   }
   readonly property string playingStationName: playingStation
     ? RadioModel.cleanText(playingStation.name) : ""

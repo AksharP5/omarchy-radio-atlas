@@ -20,6 +20,9 @@ log_file="$runtime_dir/mpv.log"
 max_json_bytes=4194304
 max_ipc_bytes=65536
 max_player_address_bytes=1073741824
+# yt-dlp runs inside the YouTube player and starts node to solve YouTube's
+# JavaScript challenges; V8 aborts under the 1 GiB radio limit (it needs about 2).
+max_youtube_address_bytes=4294967296
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fetch_path=${RADIO_ATLAS_FETCH_PATH:-$script_dir/radio-fetch}
 state_path="$script_dir/radio-state"
@@ -614,10 +617,12 @@ play_station() {
       echo 'Radio player could not record its source' >&2
       exit 4
     fi
+    local player_address_bytes=$max_player_address_bytes
+    [[ $desired_source == youtube ]] && player_address_bytes=$max_youtube_address_bytes
     local -a player_arguments=(
       # Limit every decoder and playlist parser before it handles station data.
       env MALLOC_ARENA_MAX=2
-      prlimit --as="$max_player_address_bytes:$max_player_address_bytes" --core=0:0 --
+      prlimit --as="$player_address_bytes:$player_address_bytes" --core=0:0 --
       mpv
       --no-video
       --force-window=no
@@ -722,7 +727,19 @@ action=${1:-status}
 if [[ $action != stop && $action != outputs ]]; then
   flock -x 8
   if player_alive && [[ -S $socket ]]; then
-    if ! python3 - "$socket" "$max_player_address_bytes" <<'PY'
+    current_kind=radio
+    if [[ -s $player_source_file ]]; then
+      read -r current_kind < "$player_source_file" || current_kind=radio
+    fi
+    # A YouTube player must have been started with room for node; a player from
+    # an older version (1 GiB) is treated as outdated and restarted.
+    expected_address=$max_player_address_bytes
+    minimum_address=1
+    if [[ $current_kind == youtube ]]; then
+      expected_address=$max_youtube_address_bytes
+      minimum_address=$max_youtube_address_bytes
+    fi
+    if ! python3 - "$socket" "$expected_address" "$minimum_address" <<'PY'
 import errno
 import resource
 import socket
@@ -736,7 +753,8 @@ try:
         pid, _, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         address = resource.prlimit(pid, resource.RLIMIT_AS)
         core = resource.prlimit(pid, resource.RLIMIT_CORE)
-        valid = all(0 < value <= int(sys.argv[2]) for value in address) and core == (0, 0)
+        valid = (all(int(sys.argv[3]) <= value <= int(sys.argv[2]) for value in address)
+                 and core == (0, 0))
 except OSError as error:
     # Session cleanup can report status after mpv has already closed its socket.
     valid = error.errno in (errno.ENOENT, errno.ECONNREFUSED, errno.ESRCH)

@@ -5,7 +5,9 @@ import resource
 import socketserver
 import sys
 
-resource.setrlimit(resource.RLIMIT_AS, (1_073_741_824, 1_073_741_824))
+# Tighten only an unbounded process; a launcher's own (possibly larger) limit stands.
+if resource.getrlimit(resource.RLIMIT_AS)[1] == resource.RLIM_INFINITY:
+    resource.setrlimit(resource.RLIMIT_AS, (1_073_741_824, 1_073_741_824))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
