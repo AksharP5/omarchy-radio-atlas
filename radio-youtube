@@ -41,6 +41,10 @@ UNAVAILABLE_TITLES = frozenset((
     "[private music]",
     "[deleted music]",
 ))
+SECRETSTORAGE_MESSAGE = (
+    "yt-dlp cannot read your browser's cookies because the Python secretstorage "
+    "module is missing. Install it (Arch: sudo pacman -S python-secretstorage), "
+    "then try again.")
 AUTH_MARKERS = (
     "sign in",
     "sign-in",
@@ -273,7 +277,11 @@ def run_ytdlp_entries(target, limit, browser=""):
                 break
         friendly = "YouTube could not be reached."
         lowered = stderr.lower()
-        if any(marker in lowered for marker in AUTH_MARKERS):
+        if "secretstorage" in lowered:
+            # Chrome-family cookies are encrypted with a key in the desktop
+            # keyring; yt-dlp reads it through this optional Python module.
+            friendly = SECRETSTORAGE_MESSAGE
+        elif any(marker in lowered for marker in AUTH_MARKERS):
             friendly = ("YouTube needs a signed-in browser. Sign in to YouTube in Chrome, "
                         "Chromium, or Firefox, then try again.")
         elif detail:
@@ -412,15 +420,21 @@ def with_browser(operation, *, require_browser=False):
     if not require_browser:
         attempts.insert(0, "")
     last_error = None
+    setup_error = None
     for browser in attempts:
         try:
             rows = operation(browser)
         except YoutubeError as error:
             last_error = error
+            if str(error) == SECRETSTORAGE_MESSAGE:
+                setup_error = error
             continue
         if browser:
             remember_browser(browser)
         return rows
+    # A missing dependency explains the failure better than a later generic one.
+    if setup_error is not None:
+        raise setup_error
     if last_error is not None:
         raise last_error
     raise YoutubeError(

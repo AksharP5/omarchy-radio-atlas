@@ -175,7 +175,9 @@ playlist requests use cookies from the first browser profile that is signed in
 to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
 Firefox profiles, remembers the one that worked in `state.json`, and prefers it
 on later requests. Chrome and Chromium profiles require their login keyring to
-be unlocked, normally by being signed in to the desktop session.
+be unlocked, normally by being signed in to the desktop session, and yt-dlp
+needs the Python `secretstorage` module to read it (Arch:
+`sudo pacman -S python-secretstorage`).
 
 YouTube playback stays inside the sandboxed mpv session, with mpv's `yt-dlp`
 integration set to `bestaudio`. Radio queues keep `--ytdl=no`. Switching between

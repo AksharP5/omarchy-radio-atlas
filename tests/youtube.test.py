@@ -163,6 +163,16 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 3)
         self.assertIn("signed-in browser", result.stderr)
 
+    def test_missing_secretstorage_is_reported_as_such(self):
+        (self.root / "config" / "google-chrome").mkdir()
+        result = self.run_helper(
+            [], "playlist", "LM", FAKE_YTDLP_EXIT="1",
+            stderr="ERROR: secretstorage not available as the `secretstorage` "
+                   "module is not installed. Please install by running `python3 -m pip install secretstorage`\n")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("python-secretstorage", result.stderr)
+        self.assertNotIn("signed-in browser", result.stderr)
+
     def test_playlist_rejects_unsafe_ids(self):
         result = self.run_helper([], "playlist", "../../etc/passwd")
         self.assertEqual(result.returncode, 2)
