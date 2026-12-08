@@ -2,9 +2,11 @@
 """Search YouTube and read the signed-in YouTube library through yt-dlp.
 
 Commands:
-  search QUERY       Search YouTube for playable tracks.
+  search QUERY       Search YouTube Music: playlists and albums, then songs.
   library            List the signed-in account's YouTube playlists.
+  classify IDS       Sort playlists (comma-separated ids) into music or not.
   playlist PLAYLIST  List one playlist's tracks (including the special "LM").
+  radio VIDEO        List a song's YouTube Music mix, for continuous playback.
 
 Everything printed on stdout is a bounded JSON array. Diagnostics go to stderr.
 Cookies are read from the first browser profile whose YouTube login works; the
@@ -18,11 +20,22 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 MAX_ITEMS = 500
-MAX_SEARCH_ITEMS = 30
+SEARCH_SONGS = 20
+SEARCH_PLAYLISTS = 5
+SEARCH_ALBUMS = 4
+MIN_ALBUM_TRACKS = 3
+MAX_RADIO_ITEMS = 50
+MAX_CLASSIFY = 40
+CLASSIFY_WORKERS = 6
+CLASSES_TTL_SECONDS = 30 * 24 * 3600
+MAX_CLASSES = 2000
 MAX_PLAYLIST_ITEMS = 300
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 YTDLP_SECONDS = 45
@@ -200,43 +213,74 @@ def playlist_row(entry):
     }
 
 
+ACTIVE = set()
+ACTIVE_LOCK = threading.Lock()
+CANCELLED = threading.Event()
+
+
+def terminate_all(processes):
+    for process in processes:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except OSError:
+            pass
+    for process in processes:
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+
 def terminate(process):
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except OSError:
-        pass
-    try:
-        process.wait(timeout=2)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except OSError:
-        pass
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        pass
+    terminate_all([process])
 
 
-def run_ytdlp_entries(target, limit, browser=""):
+def cancel_all(signum, frame):
+    """Stop every extractor group, then exit.
+
+    yt-dlp runs in its own session, so a signal aimed at this helper's process
+    group would miss it. The helper owns the extractors it started.
+    """
+    CANCELLED.set()
+    with ACTIVE_LOCK:
+        processes = list(ACTIVE)
+    terminate_all(processes)
+    os._exit(128 + signum)
+
+
+def install_signal_handlers():
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, cancel_all)
+
+
+def ytdlp_command(arguments, target, browser=""):
     ytdlp = shutil.which("yt-dlp")
     if not ytdlp:
         raise YoutubeError("Install yt-dlp to use YouTube in Radio Atlas.", 3)
     command = [
         ytdlp,
-        "--flat-playlist",
         "--skip-download",
         "--no-warnings",
         "--no-progress",
         "--socket-timeout", "15",
-        "--playlist-end", str(max(1, min(limit, MAX_ITEMS))),
-        "--print", PRINT_FIELDS,
+        *arguments,
     ]
     if browser:
         command += ["--cookies-from-browser", browser]
-    command += ["--", target]
+    return command + ["--", target]
+
+
+def run_ytdlp(command):
+    """Run yt-dlp and return its stdout, mapping failures to YoutubeError."""
+    if CANCELLED.is_set():
+        raise YoutubeError("Cancelled.", 130)
     try:
         process = subprocess.Popen(
             command,
@@ -250,24 +294,20 @@ def run_ytdlp_entries(target, limit, browser=""):
         )
     except OSError as error:
         raise YoutubeError(f"yt-dlp could not start: {error}", 3) from error
-    # yt-dlp runs in its own session, so a SIGTERM aimed at this helper's process
-    # group would miss it. Take ownership: stop the extractor group, then exit.
-    def forward_termination(signum, frame):
-        terminate(process)
-        sys.exit(128 + signum)
-
-    previous = {
-        number: signal.signal(number, forward_termination)
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-    }
+    with ACTIVE_LOCK:
+        ACTIVE.add(process)
     try:
-        stdout, stderr = process.communicate(timeout=YTDLP_SECONDS)
-    except subprocess.TimeoutExpired as error:
-        terminate(process)
-        raise YoutubeError("YouTube took too long to respond.", 4) from error
+        if CANCELLED.is_set():
+            terminate(process)
+            raise YoutubeError("Cancelled.", 130)
+        try:
+            stdout, stderr = process.communicate(timeout=YTDLP_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            terminate(process)
+            raise YoutubeError("YouTube took too long to respond.", 4) from error
     finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
+        with ACTIVE_LOCK:
+            ACTIVE.discard(process)
     if len(stdout) > MAX_OUTPUT_BYTES:
         raise YoutubeError("YouTube returned too much data.", 1)
     if process.returncode != 0:
@@ -289,7 +329,16 @@ def run_ytdlp_entries(target, limit, browser=""):
         elif detail:
             friendly = detail
         raise YoutubeError(friendly, 3)
+    return stdout
 
+
+def run_ytdlp_entries(target, limit, browser=""):
+    command = ytdlp_command([
+        "--flat-playlist",
+        "--playlist-end", str(max(1, min(limit, MAX_ITEMS))),
+        "--print", PRINT_FIELDS,
+    ], target, browser)
+    stdout = run_ytdlp(command)
     entries = []
     seen = set()
     for line in stdout.splitlines():
@@ -444,27 +493,228 @@ def with_browser(operation, *, require_browser=False):
         "Chromium, or Firefox, then try again.", 3)
 
 
+def optional(operation):
+    try:
+        return operation()
+    except YoutubeError:
+        return []
+
+
+def resolve_playlist(browse_id, browser=""):
+    """Turn a YouTube Music browse link (playlist or album) into a playlist row."""
+    command = ytdlp_command([
+        "--playlist-items", "1",
+        "--print", "%(.{playlist_id,playlist_title,playlist_count,playlist_uploader,id})j",
+    ], "https://music.youtube.com/browse/" + quote(browse_id, safe=""), browser)
+    try:
+        line = next(line for line in run_ytdlp(command).splitlines() if line.strip())
+        info = json.loads(line)
+    except (YoutubeError, StopIteration, ValueError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    playlist_id = str(info.get("playlist_id") or "")
+    title = clean_text(info.get("playlist_title"))
+    if not PLAYLIST_ID.match(playlist_id) or not title:
+        return None
+    uploader = clean_text(info.get("playlist_uploader"))
+    if title.startswith("Album - "):
+        title = title[len("Album - "):]
+        uploader = "Album"
+    row = playlist_row({
+        "id": playlist_id,
+        "title": title,
+        "uploader": uploader,
+        "playlist_count": info.get("playlist_count"),
+    })
+    first_video = str(info.get("id") or "")
+    if row is not None and VIDEO_ID.match(first_video):
+        row["favicon"] = "https://i.ytimg.com/vi/" + first_video + "/hqdefault.jpg"
+    return row
+
+
+def search_rows(query, browser=""):
+    base = "https://music.youtube.com/search?q=" + quote_plus(query)
+    def entries(suffix, limit):
+        return optional(lambda: run_ytdlp_entries(base + suffix, limit, browser))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        songs = pool.submit(tracks, base + "#songs", SEARCH_SONGS, browser)
+        featured = pool.submit(entries, "#featured_playlists", 12)
+        community = pool.submit(entries, "#community_playlists", 12)
+        albums = pool.submit(entries, "#albums", 10)
+        song_rows = songs.result()
+        playlist_ids = [str(entry.get("id") or "")
+                        for entry in featured.result() + community.result()]
+        album_ids = [str(entry.get("id") or "") for entry in albums.result()]
+    playlist_links = []
+    for value in playlist_ids:
+        if value.startswith("VL") and value not in playlist_links:
+            playlist_links.append(value)
+    browse_ids = (playlist_links[:SEARCH_PLAYLISTS]
+                  + [value for value in album_ids if value.startswith("MPRE")][:SEARCH_ALBUMS + 4])
+    with ThreadPoolExecutor(max_workers=CLASSIFY_WORKERS) as pool:
+        resolved = list(pool.map(lambda value: resolve_playlist(value, browser), browse_ids))
+    rows = []
+    seen = set()
+    albums_kept = 0
+    for row in resolved:
+        if row is None or row["uuid"] in seen:
+            continue
+        if row["uploader"] == "Album":
+            # Singles are not a stream; keep real albums only, a few of them.
+            if row["itemCount"] < MIN_ALBUM_TRACKS or albums_kept >= SEARCH_ALBUMS:
+                continue
+            albums_kept += 1
+        seen.add(row["uuid"])
+        rows.append(row)
+    return rows + song_rows
+
+
 def search(query):
     query = clean_text(query, 128)
     if not query:
         raise YoutubeError("Search text is empty.", 2)
-    # YouTube Music's songs filter returns tracks rather than arbitrary videos.
-    # In yt-dlp's flat mode these rows carry no uploader or duration.
-    target = "https://music.youtube.com/search?q=" + quote_plus(query) + "#songs"
-    return with_browser(lambda browser: tracks(target, MAX_SEARCH_ITEMS, browser))
+    # Playlists and albums come first so one choice gives a continuous stream; the
+    # songs filter then lists individual tracks (which start a mix when chosen).
+    return with_browser(lambda browser: search_rows(query, browser))
+
+
+def radio(video_id):
+    video_id = str(video_id or "").strip()
+    if not VIDEO_ID.match(video_id):
+        raise YoutubeError("Invalid YouTube track.", 2)
+    # YouTube Music's song mix: an endless-feeling list of related songs.
+    target = ("https://music.youtube.com/watch?v=" + video_id
+              + "&list=RDAMVM" + video_id)
+    return with_browser(lambda browser: tracks(target, MAX_RADIO_ITEMS, browser))
+
+
+def classes_path():
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+    return Path(base) / "radio-atlas" / "youtube-classes.json"
+
+
+def load_classes():
+    """Cached music/non-music verdicts: {playlist id: {"music": bool, "at": int}}."""
+    try:
+        data = json.loads(classes_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    now = time.time()
+    classes = {}
+    for key, value in data.items():
+        if (isinstance(key, str) and PLAYLIST_ID.match(key) and isinstance(value, dict)
+                and isinstance(value.get("music"), bool)
+                and isinstance(value.get("at"), (int, float))
+                and now - value["at"] < CLASSES_TTL_SECONDS):
+            classes[key] = {"music": value["music"], "at": int(value["at"])}
+    return classes
+
+
+def save_classes(classes):
+    newest = sorted(classes.items(), key=lambda item: item[1]["at"], reverse=True)
+    path = classes_path()
+    temporary = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(dict(newest[:MAX_CLASSES]), handle, separators=(",", ":"))
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def playlist_is_music(playlist_id, browser=""):
+    """Whether the playlist's first video is in YouTube's Music category."""
+    command = ytdlp_command([
+        "--playlist-items", "1",
+        "--print", "%(categories)j",
+    ], "https://www.youtube.com/playlist?list=" + quote(playlist_id, safe=""), browser)
+    stdout = run_ytdlp(command)
+    for line in stdout.splitlines():
+        try:
+            categories = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(categories, list):
+            return "Music" in categories
+    return False
+
+
+def classify_ids(playlist_ids, browser=""):
+    classes = load_classes()
+    pending = [value for value in playlist_ids if value not in classes]
+    errors = []
+
+    def verdict(value):
+        try:
+            return value, playlist_is_music(value, browser)
+        except YoutubeError as error:
+            errors.append(error)
+            return value, None
+
+    if pending:
+        with ThreadPoolExecutor(max_workers=CLASSIFY_WORKERS) as pool:
+            results = list(pool.map(verdict, pending))
+        now = int(time.time())
+        learned = False
+        for value, music in results:
+            if music is not None:
+                classes[value] = {"music": music, "at": now}
+                learned = True
+        if learned:
+            save_classes(classes)
+        elif errors:
+            # Nothing could be checked: let the caller try another browser profile.
+            raise errors[0]
+    return classes
+
+
+def classify(argument):
+    ids = []
+    for value in str(argument or "").split(","):
+        value = value.strip()
+        if value and PLAYLIST_ID.match(value) and value != "LM" and value not in ids:
+            ids.append(value)
+    ids = ids[:MAX_CLASSIFY]
+    if not ids:
+        raise YoutubeError("No playlists to sort.", 2)
+    classes = with_browser(lambda browser: classify_ids(ids, browser), require_browser=True)
+    rows = []
+    for value in ids:
+        if value in classes:
+            rows.append({
+                "uuid": playlist_uuid(value),
+                "name": value,
+                "playlistId": value,
+                "music": classes[value]["music"],
+            })
+    return rows
 
 
 def library_rows(browser=""):
     rows = run_ytdlp_entries("https://www.youtube.com/feed/playlists", 100, browser)
     playlists = []
     liked = playlist_row({"id": "LM", "title": "Liked Music"})
+    liked["music"] = True
     playlists.append(liked)
+    classes = load_classes()
     seen = {liked["uuid"]}
     for entry in rows:
         row = playlist_row(entry)
         if row is None or row["uuid"] in seen or row["playlistId"] in VIDEO_PLAYLISTS:
             continue
         seen.add(row["uuid"])
+        known = classes.get(row["playlistId"])
+        # None means "not sorted yet"; the panel asks for `classify` next.
+        row["music"] = known["music"] if known else None
         playlists.append(row)
         if len(playlists) >= MAX_ITEMS:
             break
@@ -491,10 +741,15 @@ def playlist(playlist_id):
 
 
 def main():
+    install_signal_handlers()
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         if action == "search":
             rows = search(sys.argv[2] if len(sys.argv) > 2 else "")
+        elif action == "radio":
+            rows = radio(sys.argv[2] if len(sys.argv) > 2 else "")
+        elif action == "classify":
+            rows = classify(sys.argv[2] if len(sys.argv) > 2 else "")
         elif action == "library":
             rows = library()
         elif action == "playlist":

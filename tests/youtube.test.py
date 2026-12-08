@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import time
 import unittest
 from unittest import mock
 
@@ -91,9 +92,19 @@ class HelperTest(unittest.TestCase):
         self.fake = self.bin / "yt-dlp"
         self.fake.write_text(
             "#!/usr/bin/env python3\n"
-            "import os, pathlib, sys\n"
+            "import json, os, pathlib, sys\n"
             "if os.environ.get('FAKE_YTDLP_ARGS'):\n"
             "    pathlib.Path(os.environ['FAKE_YTDLP_ARGS']).write_text('\\n'.join(sys.argv[1:]))\n"
+            "if os.environ.get('FAKE_YTDLP_LOG'):\n"
+            "    with open(os.environ['FAKE_YTDLP_LOG'], 'a') as log:\n"
+            "        log.write(sys.argv[-1] + '\\n')\n"
+            "routes = os.environ.get('FAKE_YTDLP_ROUTES')\n"
+            "if routes:\n"
+            "    for needle, reply in json.loads(pathlib.Path(routes).read_text()):\n"
+            "        if needle in sys.argv[-1]:\n"
+            "            sys.stdout.write(reply.get('stdout', ''))\n"
+            "            sys.stderr.write(reply.get('stderr', ''))\n"
+            "            sys.exit(reply.get('exit', 0))\n"
             "out = os.environ.get('FAKE_YTDLP_STDOUT', '')\n"
             "err = os.environ.get('FAKE_YTDLP_STDERR', '')\n"
             "if out:\n"
@@ -139,13 +150,126 @@ class HelperTest(unittest.TestCase):
         self.assertEqual([row["name"] for row in rows], ["One", "Two"])
         self.assertEqual(rows[0]["source"], "youtube")
 
-    def test_search_uses_the_youtube_music_songs_filter(self):
-        args = self.root / "args.txt"
-        result = self.run_helper([{"id": VIDEO_ID, "title": "One"}],
-                                 "search", "daft punk & co", FAKE_YTDLP_ARGS=str(args))
+    def routed(self, routes, *arguments, **environment):
+        """Run the helper against a fake yt-dlp that answers by target URL."""
+        table = self.root / "routes.json"
+        table.write_text(json.dumps([[needle, reply] for needle, reply in routes]))
+        log = self.root / "calls.log"
+        log.unlink(missing_ok=True)
+        env = dict(self.environment, FAKE_YTDLP_ROUTES=str(table),
+                   FAKE_YTDLP_LOG=str(log), **environment)
+        result = subprocess.run([str(PROJECT / "radio-youtube"), *arguments],
+                                env=env, capture_output=True, text=True, timeout=20)
+        calls = log.read_text().splitlines() if log.exists() else []
+        return result, calls
+
+    @staticmethod
+    def lines(*entries):
+        return "".join(json.dumps(entry) + "\n" for entry in entries)
+
+    def test_search_uses_the_youtube_music_filters(self):
+        result, calls = self.routed([
+            ("#songs", {"stdout": self.lines({"id": VIDEO_ID, "title": "One"})}),
+        ], "search", "daft punk & co")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("https://music.youtube.com/search?q=daft+punk+%26+co#songs",
-                      args.read_text().splitlines())
+        base = "https://music.youtube.com/search?q=daft+punk+%26+co"
+        for suffix in ("#songs", "#featured_playlists", "#albums"):
+            self.assertIn(base + suffix, calls)
+
+    def test_search_lists_playlists_and_albums_before_songs(self):
+        info = lambda playlist, title, count, first, uploader=None: json.dumps({
+            "playlist_id": playlist, "playlist_title": title, "playlist_count": count,
+            "playlist_uploader": uploader, "id": first})
+        result, calls = self.routed([
+            ("#featured_playlists", {"stdout": self.lines(
+                {"id": "VL" + PLAYLIST_ID}, {"id": "UCartist0000000000000000"},
+                {"id": VIDEO_ID, "title": "A song in the playlist results"})}),
+            ("#albums", {"stdout": self.lines({"id": "MPREb_TdJcd6MR7BD"})}),
+            ("#songs", {"stdout": self.lines({"id": VIDEO_ID, "title": "Fado Song"})}),
+            ("browse/VL" + PLAYLIST_ID, {"stdout": info(
+                PLAYLIST_ID, "Best Fado", 40, VIDEO_ID, "Redlist") + "\n"}),
+            ("browse/MPREb_TdJcd6MR7BD", {"stdout": info(
+                "OLAK5uy_moA3GcNJWgxbG6V6dFCdtAHc4QjXV0AXg", "Album - Fado Classics",
+                25, "bEWmfMJGiN4") + "\n"}),
+        ], "search", "fado")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(result.stdout)
+        self.assertEqual([row["source"] for row in rows],
+                         ["youtube-playlist", "youtube-playlist", "youtube"])
+        self.assertEqual(rows[0]["name"], "Best Fado")
+        self.assertEqual(rows[0]["itemCount"], 40)
+        self.assertEqual(rows[1]["name"], "Fado Classics")
+        self.assertEqual(rows[1]["uploader"], "Album")
+        self.assertEqual(rows[1]["playlistId"], "OLAK5uy_moA3GcNJWgxbG6V6dFCdtAHc4QjXV0AXg")
+        self.assertTrue(rows[1]["favicon"].endswith("/bEWmfMJGiN4/hqdefault.jpg"))
+        self.assertEqual(rows[2]["name"], "Fado Song")
+        # Artist links and bare songs from the playlist filter are never resolved.
+        self.assertFalse([call for call in calls if "UCartist" in call])
+
+    def test_search_survives_unresolvable_playlists(self):
+        result, _ = self.routed([
+            ("#featured_playlists", {"stdout": self.lines({"id": "VL" + PLAYLIST_ID})}),
+            ("#songs", {"stdout": self.lines({"id": VIDEO_ID, "title": "Fado Song"})}),
+            ("browse/", {"stdout": "", "exit": 1, "stderr": "ERROR: nope\n"}),
+        ], "search", "fado")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["name"] for row in json.loads(result.stdout)], ["Fado Song"])
+
+    def test_radio_lists_the_songs_mix(self):
+        result, calls = self.routed([
+            ("RDAMVM", {"stdout": self.lines(
+                {"id": VIDEO_ID, "title": "Seed"}, {"id": "bEWmfMJGiN4", "title": "Next"})}),
+        ], "radio", VIDEO_ID)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["name"] for row in json.loads(result.stdout)], ["Seed", "Next"])
+        self.assertIn("https://music.youtube.com/watch?v=%s&list=RDAMVM%s" % (VIDEO_ID, VIDEO_ID),
+                      calls)
+
+    def test_radio_rejects_unsafe_ids(self):
+        result = self.run_helper([], "radio", "../etc")
+        self.assertEqual(result.returncode, 2)
+
+    def test_classify_sorts_playlists_and_caches_the_verdict(self):
+        (self.root / "config" / "google-chrome").mkdir()
+        routes = [
+            ("list=PLmusic0000", {"stdout": '["Music"]\n'}),
+            ("list=PLnews00000", {"stdout": '["News & Politics"]\n'}),
+        ]
+        result, calls = self.routed(routes, "classify", "PLmusic0000,PLnews00000,LM")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {row["playlistId"]: row["music"] for row in json.loads(result.stdout)}
+        self.assertEqual(rows, {"PLmusic0000": True, "PLnews00000": False})
+        cache = self.root / "data" / "radio-atlas" / "youtube-classes.json"
+        self.assertEqual(stat.S_IMODE(cache.stat().st_mode), 0o600)
+        # A second run answers from the cache without asking YouTube again.
+        again, calls = self.routed(routes, "classify", "PLmusic0000,PLnews00000")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(calls, [])
+
+    def test_failed_classification_is_not_cached(self):
+        (self.root / "config" / "google-chrome").mkdir()
+        result, _ = self.routed([
+            ("list=PLbroken000", {"exit": 1, "stderr": "ERROR: Video unavailable\n"}),
+        ], "classify", "PLbroken000")
+        self.assertEqual(result.returncode, 3)
+        self.assertFalse((self.root / "data" / "radio-atlas" / "youtube-classes.json").exists())
+
+    def test_library_reports_cached_music_flags(self):
+        (self.root / "config" / "google-chrome").mkdir()
+        cache = self.root / "data" / "radio-atlas"
+        cache.mkdir(parents=True)
+        (cache / "youtube-classes.json").write_text(json.dumps({
+            "PLmusic0000": {"music": True, "at": int(time.time())},
+            "PLoldnews00": {"music": False, "at": int(time.time()) - 40 * 24 * 3600}}))
+        result, _ = self.routed([
+            ("feed/playlists", {"stdout": self.lines(
+                {"id": "PLmusic0000", "title": "Fado"}, {"id": "PLnews00000", "title": "News"},
+                {"id": "PLoldnews00", "title": "Expired"})}),
+        ], "library")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        flags = {row["playlistId"]: row["music"] for row in json.loads(result.stdout)}
+        self.assertEqual(flags, {"LM": True, "PLmusic0000": True,
+                                 "PLnews00000": None, "PLoldnews00": None})
 
     def test_library_prepends_liked_music_deduplicates_and_hides_video_lists(self):
         (self.root / "config" / "google-chrome").mkdir()
@@ -224,7 +348,7 @@ class HelperTest(unittest.TestCase):
         rows = [{"id": "v%010d" % index, "title": "x" * 500} for index in range(60)]
         result = self.run_helper(rows, "search", "test")
         parsed = json.loads(result.stdout)
-        self.assertEqual(len(parsed), youtube.MAX_SEARCH_ITEMS)
+        self.assertEqual(len(parsed), youtube.SEARCH_SONGS)
         self.assertLessEqual(len(parsed[0]["name"]), youtube.MAX_TEXT)
 
 
