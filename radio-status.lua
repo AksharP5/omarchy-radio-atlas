@@ -11,6 +11,11 @@ local station_loaded = false
 local station_position = -1
 local failure = nil
 local playlist_redirect = nil
+-- YouTube tracks end and fail like files, not like radio streams: a finished
+-- song moves on, and an unplayable one is skipped (a few times in a row).
+local skipped_in_a_row = 0
+local max_youtube_skips = 4
+local last_skip = nil
 local mpris_ready = false
 local max_queue_bytes = 4194304
 
@@ -132,11 +137,32 @@ mp.register_event("start-file", function()
 end)
 mp.register_event("file-loaded", function()
   station_loaded = true
+  skipped_in_a_row = 0
   schedule_update()
 end)
+local function youtube_entry(position)
+  local entry = read_queue()[position + 1]
+  return type(entry) == "table" and entry.source == "youtube"
+end
+
 mp.register_event("end-file", function(event)
   local empty_playlist = event.reason == "redirect" and not event.playlist_insert_id
-  if event.reason == "eof" or event.reason == "error" or empty_playlist then
+  local failed = event.reason == "eof" or event.reason == "error" or empty_playlist
+  if failed and not empty_playlist and youtube_entry(station_position) then
+    if event.reason == "eof" and station_loaded then
+      -- The song finished; let mpv play the next one.
+      failed = false
+    elseif skipped_in_a_row < max_youtube_skips and mp.get_property_number("playlist-count", 0) > 1 then
+      skipped_in_a_row = skipped_in_a_row + 1
+      last_skip = {
+        position = station_position,
+        entry_id = event.playlist_entry_id,
+        detail = clean_text(event.error, 200)
+      }
+      failed = false
+    end
+  end
+  if failed then
     failure = {
       position = station_position,
       entry_id = event.playlist_entry_id,
@@ -172,6 +198,18 @@ mp.add_hook("on_after_end_file", 50, function()
 end)
 mp.register_event("idle", function()
   station_loaded = false
+  -- mpv gives up on its own once every entry has failed; report that instead of
+  -- going quietly idle.
+  if not failure and skipped_in_a_row > 0 and last_skip then
+    failure = {
+      position = last_skip.position,
+      entry_id = last_skip.entry_id,
+      message = "Station could not be played",
+      detail = last_skip.detail
+    }
+    mp.set_property_native("user-data/radio-atlas-failure", failure)
+  end
+  last_skip = nil
   -- Retain native Next/Previous navigation without reopening the failed stream.
   if failure and mp.get_property_number("playlist-current-pos", -1) < 0 then
     mp.set_property_number("playlist-current-pos", failure.position)

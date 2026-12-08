@@ -643,6 +643,58 @@ function stationMeta(station) {
     Number(station.bitrate) > 0 ? Number(station.bitrate) + " kbps" : ""])
 }
 
+function formatDuration(seconds) {
+  var total = Math.floor(Number(seconds))
+  if (!isFinite(total) || total <= 0) return ""
+  var hours = Math.floor(total / 3600)
+  var minutes = Math.floor((total % 3600) / 60)
+  var remainder = total % 60
+  if (hours > 0)
+    return hours + ":" + String(minutes).padStart(2, "0") + ":"
+      + String(remainder).padStart(2, "0")
+  return minutes + ":" + String(remainder).padStart(2, "0")
+}
+
+// YouTube video ids become synthetic lowercase hex UUIDs: "yt:" + 11 chars.
+function isYoutubeUuid(uuid) {
+  return /^79743a[0-9a-f]{22}$/.test(String(uuid || ""))
+}
+
+// The 11-character video id inside a synthetic track uuid, or "".
+function youtubeVideoId(uuid) {
+  if (!isYoutubeUuid(uuid)) return ""
+  var text = String(uuid)
+  var id = ""
+  for (var i = 6; i < text.length; i += 2)
+    id += String.fromCharCode(parseInt(text.substr(i, 2), 16))
+  return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : ""
+}
+
+function isYoutubePlaylistUuid(uuid) {
+  return /^7974703a[0-9a-f]{4,128}$/.test(String(uuid || ""))
+}
+
+function youtubeDetails(station) {
+  if (!station) return ""
+  if (station.source === "youtube-playlist") {
+    var count = Number(station.itemCount)
+    return joinParts([station.uploader,
+      isFinite(count) && count > 0 ? count + " tracks" : "Playlist"])
+  }
+  return joinParts([station.uploader, formatDuration(station.duration)])
+}
+
+function youtubeDescription(station) {
+  if (!station) return ""
+  if (station.source === "youtube-playlist") {
+    var count = Number(station.itemCount)
+    return joinParts(["Playlist", station.uploader,
+      isFinite(count) && count > 0 ? count + " tracks" : ""])
+  }
+  return joinParts([station.uploader, formatDuration(station.duration),
+    station.source === "youtube" ? "YouTube Music" : ""])
+}
+
 function stationDetails(station, tagLimit) {
   if (!station) return ""
   var tags = compactTags(station.tags, tagLimit)

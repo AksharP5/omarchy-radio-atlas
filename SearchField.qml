@@ -17,6 +17,8 @@ T.TextArea {
   readonly property real contentInset: Style.spacing.controlPaddingX + Border.left(borderSpec)
   readonly property var borderSpec: Border.controlSpec(activeFocus ? "focus" : hovered ? "hover-cursor" : "normal", foreground, accent)
   signal accepted()
+  // Shift+Enter: the owner may treat the text as a seed instead of a query.
+  signal alternateAccepted()
 
   textFormat: TextEdit.PlainText
   wrapMode: TextEdit.NoWrap
@@ -75,7 +77,10 @@ T.TextArea {
       return
     }
     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-      if (!inputMethodComposing) root.accepted()
+      if (!inputMethodComposing) {
+        if (event.modifiers & Qt.ShiftModifier) root.alternateAccepted()
+        else root.accepted()
+      }
       event.accepted = !inputMethodComposing
       return
     }
