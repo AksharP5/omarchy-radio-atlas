@@ -34,6 +34,13 @@ VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 PLAYLIST_ID = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
 BROWSER_NAME = re.compile(r"^[A-Za-z0-9+._-]{0,80}$")
 PRINT_FIELDS = "%(.{id,title,uploader,duration,thumbnails,url})j"
+UNAVAILABLE_TITLES = frozenset((
+    "[private video]",
+    "[deleted video]",
+    "[unavailable video]",
+    "[private music]",
+    "[deleted music]",
+))
 AUTH_MARKERS = (
     "sign in",
     "sign-in",
@@ -117,6 +124,10 @@ def video_row(entry):
     if not VIDEO_ID.match(video_id):
         return None
     title = clean_text(entry.get("title")) or "YouTube video"
+    # Playback runs without the browser's cookies, so rows yt-dlp lists but marks
+    # private or deleted could never start. Hide them instead of offering them.
+    if title.lower() in UNAVAILABLE_TITLES:
+        return None
     uploader = clean_text(entry.get("uploader"))
     if uploader == "View full playlist":
         uploader = ""
@@ -233,11 +244,24 @@ def run_ytdlp_entries(target, limit, browser=""):
         )
     except OSError as error:
         raise YoutubeError(f"yt-dlp could not start: {error}", 3) from error
+    # yt-dlp runs in its own session, so a SIGTERM aimed at this helper's process
+    # group would miss it. Take ownership: stop the extractor group, then exit.
+    def forward_termination(signum, frame):
+        terminate(process)
+        sys.exit(128 + signum)
+
+    previous = {
+        number: signal.signal(number, forward_termination)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    }
     try:
         stdout, stderr = process.communicate(timeout=YTDLP_SECONDS)
     except subprocess.TimeoutExpired as error:
         terminate(process)
         raise YoutubeError("YouTube took too long to respond.", 4) from error
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
     if len(stdout) > MAX_OUTPUT_BYTES:
         raise YoutubeError("YouTube returned too much data.", 1)
     if process.returncode != 0:
@@ -360,24 +384,35 @@ def browser_candidates():
     for name, profile in profiles:
         if profile.is_dir() and name not in ("chrome", "chromium"):
             output.extend(variants(name))
+    return cap_attempts(output)
+
+
+def cap_attempts(browsers):
+    """Deduplicate and cap at MAX_ATTEMPTS, always keeping a slot for Firefox.
+
+    Chrome and Chromium alone can produce six keyring variants, which would
+    otherwise crowd out a Firefox profile that is the only one signed in.
+    """
     unique = []
-    for browser in output:
-        if browser not in unique:
+    for browser in browsers:
+        if browser and browser not in unique:
             unique.append(browser)
-    return unique[:MAX_ATTEMPTS]
+    if len(unique) <= MAX_ATTEMPTS:
+        return unique
+    kept = unique[:MAX_ATTEMPTS]
+    if "firefox" in unique and "firefox" not in kept:
+        kept = unique[:MAX_ATTEMPTS - 1] + ["firefox"]
+    return kept
 
 
 def with_browser(operation, *, require_browser=False):
     configured = configured_browser()
     candidates = ([configured] if configured else []) + browser_candidates()
-    attempts = []
-    for browser in candidates:
-        if browser and browser not in attempts:
-            attempts.append(browser)
+    attempts = cap_attempts(candidates)
     if not require_browser:
         attempts.insert(0, "")
     last_error = None
-    for browser in attempts[:MAX_ATTEMPTS]:
+    for browser in attempts:
         try:
             rows = operation(browser)
         except YoutubeError as error:

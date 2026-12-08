@@ -267,15 +267,15 @@ rg -Fq 'bwrap --unshare-net --unshare-pid --die-with-parent' \
   "$project_dir/radio-session"
 rg -Fq 'readonly property string youtubePath' "$project_dir/RadioAtlas.qml"
 rg -q 'function showYoutube()' "$project_dir/RadioAtlas.qml"
-rg -q 'function startYoutube(' "$project_dir/RadioAtlas.qml"
-rg -q 'function openYoutubePlaylist(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function startYoutube(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function openYoutubePlaylist(' "$project_dir/RadioAtlas.qml"
 rg -Fq '[youtubePath, kind]' "$project_dir/RadioAtlas.qml"
 rg -Fq 'row.uuid.length <= 160' "$project_dir/RadioAtlas.qml"
 rg -Fq 'id: youtubeTab' "$project_dir/RadioAtlas.qml"
 rg -Fq 'id: youtubePane' "$project_dir/RadioAtlas.qml"
 sed -n '/function toggleFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
   | rg -Fq 'RadioModel.isYoutubeUuid(uuid)'
-sed -n '/function playlistScope/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+sed -n '/function randomExclusions/,/^  }/p' "$project_dir/RadioAtlas.qml" \
   | rg -Fq 'RadioModel.isYoutubeUuid(value)'
 sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
   | rg -Fq 'if (!RadioModel.isYoutubeUuid(nextPlayingUuid)) recordPlayed(nextPlayingUuid)'
@@ -285,6 +285,9 @@ rg -Fq 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
 rg -Fq 'cookies-from-browser' "$project_dir/radio-youtube"
 rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
 rg -Fq 'player_arguments+=(--ytdl=no)' "$project_dir/radio-player"
+rg -Fq 'readonly property bool sourceLoading' "$project_dir/RadioAtlas.qml"
+rg -Fq 'UNAVAILABLE_TITLES' "$project_dir/radio-youtube"
+rg -Fq 'forward_termination' "$project_dir/radio-youtube"
 
 test_root=$(mktemp -d -t 'radio-atlas-test,XXXXXX')
 listener_pid=""

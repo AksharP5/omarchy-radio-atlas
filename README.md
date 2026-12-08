@@ -181,8 +181,16 @@ YouTube playback stays inside the sandboxed mpv session, with mpv's `yt-dlp`
 integration set to `bestaudio`. Radio queues keep `--ytdl=no`. Switching between
 a radio station and a YouTube track stops the old player session once and starts
 the new one, so the two kinds of queue are never mixed. Favorites and history
-remain radio-only, so they cannot start a mixed queue. YouTube lists are not
-saved to disk; they are fetched again when the panel opens.
+remain radio-only, so they cannot start a mixed queue.
+
+Library and playlist listings use your browser's sign-in, but playback does not
+(the sandboxed mpv session never sees browser cookies). Private, deleted, and
+unavailable tracks are therefore hidden from listings rather than offered and
+then failing. Your YouTube library is kept in memory while the panel stays
+loaded and is not fetched again on each opening; search results are fetched per
+query. Playing a YouTube track writes the current queue to the same runtime
+snapshots radio uses (`play-selection.json`, `playlist.json`, `playlist.m3u`);
+nothing else about your YouTube account is stored.
 
 ## Audio outputs and AirPlay
 

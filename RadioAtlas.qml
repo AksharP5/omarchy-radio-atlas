@@ -40,6 +40,9 @@ Item {
   property string youtubePlaylistName: ""
   property bool youtubeLibraryLoaded: false
   property bool youtubeLoading: false
+  // Loading state of the active source only, so a background YouTube request
+  // cannot hide a radio failure (or the reverse).
+  readonly property bool sourceLoading: mode === "youtube" ? youtubeLoading : fetching
   property string youtubeError: ""
   property var youtubePendingRequest: null
   property string activeCountryCode: ""
@@ -515,7 +518,11 @@ Item {
   function startYoutube(kind, value) {
     var nextValue = String(value || "")
     if (youtubeProcess.running) {
-      if (youtubeProcess.kind === kind && youtubeProcess.value === nextValue) return
+      if (youtubeProcess.kind === kind && youtubeProcess.value === nextValue) {
+        // The running request is the one wanted; drop any superseded request queued behind it.
+        youtubePendingRequest = null
+        return
+      }
       youtubePendingRequest = { kind: kind, value: nextValue }
       youtubeLoading = true
       return
@@ -568,10 +575,12 @@ Item {
         youtubeTracks = rows
         if (mode === "youtube" && youtubeView === "playlist")
           setYoutubeList("playlist", rows, true)
-      } else if (kind === "search") {
+      } else if (kind === "search"
+          && String(searchField.text || "").trim() === value) {
+        // Only the query still in the box may fill the bound list; a superseded
+        // search must not show its rows under a newer query.
         youtubeResults = rows
-        if (mode === "youtube" && youtubeView === "search"
-            && String(searchField.text || "").trim() === value)
+        if (mode === "youtube" && youtubeView === "search")
           setYoutubeList("search", rows, true)
       }
     }
@@ -2459,7 +2468,7 @@ Item {
             Text {
               anchors.centerIn: parent
               width: parent.width - Style.spacing.panelPadding * 2
-              visible: ((!root.fetching && !root.youtubeLoading) || !root.remoteMode)
+              visible: (!root.sourceLoading || !root.remoteMode)
                 && root.displayStations.length === 0
               text: root.emptyStateText()
               textFormat: Text.PlainText
@@ -2472,7 +2481,7 @@ Item {
 
             Text {
               anchors.centerIn: parent
-              visible: (root.fetching || root.youtubeLoading) && root.remoteMode
+              visible: root.sourceLoading && root.remoteMode
                 && root.displayStations.length === 0
               text: root.mode === "youtube" ? "LOADING FROM YOUTUBE" : "LOADING STATIONS"
               textFormat: Text.PlainText

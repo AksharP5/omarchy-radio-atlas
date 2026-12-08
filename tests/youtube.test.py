@@ -4,10 +4,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -48,6 +50,10 @@ class RowConversionTest(unittest.TestCase):
         self.assertEqual(row["url"], "https://www.youtube.com/watch?v=" + VIDEO_ID)
         self.assertEqual(row["favicon"], "https://i.ytimg.com/vi/" + VIDEO_ID + "/hqdefault.jpg")
         self.assertIsNone(row["latitude"])
+
+    def test_private_and_deleted_rows_are_hidden(self):
+        for title in ("[Private video]", "[Deleted video]", "[unavailable video]"):
+            self.assertIsNone(youtube.video_row({"id": VIDEO_ID, "title": title}))
 
     def test_video_row_rejects_bad_ids_and_durations(self):
         self.assertIsNone(youtube.video_row({"id": "short"}))
@@ -162,6 +168,32 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("Invalid YouTube playlist", result.stderr)
 
+    def test_terminating_the_helper_stops_yt_dlp(self):
+        pid_file = self.root / "ytdlp.pid"
+        self.fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, time\n"
+            "pathlib.Path(os.environ['FAKE_YTDLP_PID']).write_text(str(os.getpid()))\n"
+            "time.sleep(60)\n")
+        env = dict(self.environment, FAKE_YTDLP_PID=str(pid_file))
+        helper = subprocess.Popen([str(PROJECT / "radio-youtube"), "search", "lofi"],
+                                  env=env, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            time.sleep(0.05)
+        extractor = int(pid_file.read_text())
+        helper.terminate()
+        helper.wait(timeout=10)
+        for _ in range(100):
+            try:
+                os.kill(extractor, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        os.kill(extractor, signal.SIGKILL)
+        self.fail("yt-dlp outlived the terminated helper")
+
     def test_unknown_action_is_an_error(self):
         result = self.run_helper([], "download")
         self.assertEqual(result.returncode, 2)
@@ -192,6 +224,28 @@ class BrowserCandidateTest(unittest.TestCase):
         self.assertIn("firefox", candidates)
         self.assertLess(candidates.index("firefox"), candidates.index("brave+gnomekeyring"))
         self.assertEqual(candidates[0], "chrome+gnomekeyring")
+
+    def test_firefox_keeps_a_slot_when_chromium_variants_fill_the_budget(self):
+        with tempfile.TemporaryDirectory(prefix="radio-atlas-browsers-") as directory:
+            home = Path(directory)
+            config = home / ".config"
+            for name in ("google-chrome", "chromium"):
+                (config / name).mkdir(parents=True)
+            (home / ".mozilla/firefox").mkdir(parents=True)
+            (home / ".local/share/keyrings").mkdir(parents=True)
+            (home / ".local/share/kwalletd").mkdir(parents=True)
+            with mock.patch.dict(os.environ, {
+                    "HOME": str(home), "XDG_CONFIG_HOME": str(config)}, clear=False):
+                candidates = youtube.browser_candidates()
+        self.assertEqual(len(candidates), youtube.MAX_ATTEMPTS)
+        self.assertEqual(candidates[-1], "firefox")
+
+    def test_cap_attempts_keeps_firefox_after_a_remembered_browser(self):
+        browsers = ["brave"] + ["chrome", "chrome+kwallet", "chromium", "chromium+kwallet",
+                                "chromium+gnomekeyring", "firefox"]
+        capped = youtube.cap_attempts(browsers)
+        self.assertEqual(len(capped), youtube.MAX_ATTEMPTS)
+        self.assertIn("firefox", capped)
 
     def test_no_browser_profiles_means_no_candidates(self):
         with tempfile.TemporaryDirectory(prefix="radio-atlas-browsers-") as directory:
