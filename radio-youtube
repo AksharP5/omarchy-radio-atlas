@@ -19,7 +19,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 MAX_ITEMS = 500
 MAX_SEARCH_ITEMS = 30
@@ -34,6 +34,8 @@ VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 PLAYLIST_ID = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
 BROWSER_NAME = re.compile(r"^[A-Za-z0-9+._-]{0,80}$")
 PRINT_FIELDS = "%(.{id,title,uploader,duration,thumbnails,url})j"
+# "Liked videos" and "Watch later" are video lists, not music.
+VIDEO_PLAYLISTS = frozenset(("LL", "WL"))
 UNAVAILABLE_TITLES = frozenset((
     "[private video]",
     "[deleted video]",
@@ -446,7 +448,9 @@ def search(query):
     query = clean_text(query, 128)
     if not query:
         raise YoutubeError("Search text is empty.", 2)
-    target = "ytsearch" + str(MAX_SEARCH_ITEMS) + ":" + query
+    # YouTube Music's songs filter returns tracks rather than arbitrary videos.
+    # In yt-dlp's flat mode these rows carry no uploader or duration.
+    target = "https://music.youtube.com/search?q=" + quote_plus(query) + "#songs"
     return with_browser(lambda browser: tracks(target, MAX_SEARCH_ITEMS, browser))
 
 
@@ -458,7 +462,7 @@ def library_rows(browser=""):
     seen = {liked["uuid"]}
     for entry in rows:
         row = playlist_row(entry)
-        if row is None or row["uuid"] in seen:
+        if row is None or row["uuid"] in seen or row["playlistId"] in VIDEO_PLAYLISTS:
             continue
         seen.add(row["uuid"])
         playlists.append(row)

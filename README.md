@@ -166,11 +166,16 @@ reopening Radio Atlas allows expansion to try again.
 
 The YouTube tab keeps the same window, search field, and player, but replaces
 the globe with a large thumbnail and track details. Its list starts with your
-YouTube library: Liked Music, Watch later, Liked videos, Favorites, and your
-playlists. Opening a playlist lists up to 300 tracks, and playing any track
-queues the visible list.
+YouTube library: Liked Music, then the playlists in your Google account.
+`yt-dlp` cannot read the YouTube Music library itself, so this is your full
+YouTube playlist list and can include non-music playlists (podcasts, shows).
+"Liked videos" and "Watch later" are hidden because they are video lists.
+Opening a playlist lists up to 300 tracks, and playing any track queues the
+visible list.
 
-Searches run anonymously through `yt-dlp` and return 30 results. Library and
+Searches run anonymously through YouTube Music's songs filter and return up to
+30 tracks; unlike playlist tracks, these results carry no duration or uploader.
+Library and
 playlist requests use cookies from the first browser profile that is signed in
 to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
 Firefox profiles, remembers the one that worked in `state.json`, and prefers it

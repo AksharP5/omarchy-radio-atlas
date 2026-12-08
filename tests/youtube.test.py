@@ -92,6 +92,8 @@ class HelperTest(unittest.TestCase):
         self.fake.write_text(
             "#!/usr/bin/env python3\n"
             "import os, pathlib, sys\n"
+            "if os.environ.get('FAKE_YTDLP_ARGS'):\n"
+            "    pathlib.Path(os.environ['FAKE_YTDLP_ARGS']).write_text('\\n'.join(sys.argv[1:]))\n"
             "out = os.environ.get('FAKE_YTDLP_STDOUT', '')\n"
             "err = os.environ.get('FAKE_YTDLP_STDERR', '')\n"
             "if out:\n"
@@ -137,18 +139,27 @@ class HelperTest(unittest.TestCase):
         self.assertEqual([row["name"] for row in rows], ["One", "Two"])
         self.assertEqual(rows[0]["source"], "youtube")
 
-    def test_library_prepends_liked_music_and_deduplicates(self):
+    def test_search_uses_the_youtube_music_songs_filter(self):
+        args = self.root / "args.txt"
+        result = self.run_helper([{"id": VIDEO_ID, "title": "One"}],
+                                 "search", "daft punk & co", FAKE_YTDLP_ARGS=str(args))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("https://music.youtube.com/search?q=daft+punk+%26+co#songs",
+                      args.read_text().splitlines())
+
+    def test_library_prepends_liked_music_deduplicates_and_hides_video_lists(self):
         (self.root / "config" / "google-chrome").mkdir()
         result = self.run_helper([
             {"id": PLAYLIST_ID, "title": "User list"},
             {"id": "LM", "title": "Liked Music"},
             {"id": "WL", "title": "Watch later"},
+            {"id": "LL", "title": "Liked videos"},
             {"id": "PLA8E1BBF35865394E", "title": "Movies"},
         ], "library")
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = json.loads(result.stdout)
         self.assertEqual([row["playlistId"] for row in rows],
-                         ["LM", PLAYLIST_ID, "WL", "PLA8E1BBF35865394E"])
+                         ["LM", PLAYLIST_ID, "PLA8E1BBF35865394E"])
 
     def test_library_requires_a_browser_profile(self):
         result = self.run_helper([], "library")

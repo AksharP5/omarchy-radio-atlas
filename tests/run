@@ -280,7 +280,8 @@ sed -n '/function randomExclusions/,/^  }/p' "$project_dir/RadioAtlas.qml" \
 sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
   | rg -Fq 'if (!RadioModel.isYoutubeUuid(nextPlayingUuid)) recordPlayed(nextPlayingUuid)'
 assert_no_match 'youtube|YouTube' "$project_dir/radio-fetch"
-rg -Fq '"ytsearch"' "$project_dir/radio-youtube"
+rg -Fq 'music.youtube.com/search?q=' "$project_dir/radio-youtube"
+rg -Fq 'VIDEO_PLAYLISTS' "$project_dir/radio-youtube"
 rg -Fq 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
 rg -Fq 'cookies-from-browser' "$project_dir/radio-youtube"
 rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
