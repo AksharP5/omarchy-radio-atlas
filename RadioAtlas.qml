@@ -908,11 +908,11 @@ Item {
   function emptyStateText() {
     if (fetchError) return fetchError
     if (localError) return localError
-    if (mode === "favorites") return "No favorites yet. Select a station and press F."
-    if (mode === "recent") return "No listening history yet."
-    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”."
-    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country") + "."
-    return "No working stations found."
+    if (mode === "favorites") return "No favorites yet · Select a station and press F"
+    if (mode === "recent") return "No listening history yet"
+    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”"
+    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country")
+    return "No working stations found"
   }
 
   FileView {
@@ -1140,7 +1140,7 @@ Item {
       if (exitCode !== 0) {
         root.fetchError = root.displayStations.length > 0
           ? "Showing cached stations · Radio Browser is unavailable"
-          : "Radio Browser is unavailable. Try again shortly."
+          : "Radio Browser is unavailable · Try again shortly"
         return
       }
       if (stations === null) {
@@ -1740,6 +1740,8 @@ Item {
             accentColor: root.accent
             textColor: root.foreground
             fontFamily: Style.font.menuFamily
+            tooltipFontSize: Style.font.bodySmall
+            tooltipDetailFontSize: Style.font.caption
             onInteractionStarted: {
               root.keyboardSelectionVisible = false
               keyCatcher.forceActiveFocus()
@@ -2224,7 +2226,25 @@ Item {
                 enabled: parent.visible && root.trackCopyText !== ""
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                activeFocusOnTab: true
+                // A disabled MouseArea keeps focus and would swallow Space and Enter.
+                onEnabledChanged: if (!enabled && activeFocus) keyCatcher.forceActiveFocus()
+                Accessible.role: Accessible.Button
+                Accessible.name: (root.trackCopied ? "Copied: " : "Copy: ") + root.trackCopyText
+                Accessible.onPressAction: root.copyTrack()
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                      || event.key === Qt.Key_Space) {
+                    root.copyTrack()
+                    event.accepted = true
+                  }
+                }
                 onClicked: root.copyTrack()
+
+                BorderOverlay {
+                  borderSpec: trackCopyMouse.activeFocus
+                    ? Border.controlSpec("focus", root.foreground, root.accent) : Border.none()
+                }
 
                 PanelToolTip {
                   visible: trackCopyMouse.containsMouse || root.trackCopied
@@ -2246,7 +2266,7 @@ Item {
               anchors.topMargin: Style.spacing.xs
               text: root.playerError
                 ? root.playerError
-                : root.streamError ? root.streamError + ". Play to retry, or Next."
+                : root.streamError ? root.streamError + " · Play to retry, or Next"
                 : (!root.playerRunning ? "Choose a signal to begin"
                 : (root.playerStopped ? "Stopped" : root.playerPaused ? "Paused" : "Live")
                   + (root.playlistCount > 1 ? " · " + root.playlistCount + " stations queued" : ""))
@@ -2505,7 +2525,9 @@ Item {
                 model: root.outputChoices
                 spacing: Style.spacing.xs
                 // Retain output buttons so scrolling cannot reorder Tab traversal.
-                cacheBuffer: contentHeight
+                // A fixed buffer: binding to contentHeight loops (the buffer creates
+                // delegates, which changes contentHeight) and goes negative when empty.
+                cacheBuffer: 10000
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 

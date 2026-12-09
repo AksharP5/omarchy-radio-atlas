@@ -42,6 +42,8 @@ Item {
   property color accentColor: "#ff8a3d"
   property color textColor: "#f3f4f5"
   property string fontFamily: "monospace"
+  property real tooltipFontSize: 12
+  property real tooltipDetailFontSize: 11
 
   property var hoveredStation: null
   property real hoverX: 0
@@ -944,12 +946,12 @@ Item {
         text: tooltip.station
           ? (tooltip.landing ? "Landed near · " : "") + tooltip.station.name
             + (!tooltip.landing && tooltip.station.estimatedLocation === true
-              ? " · approximate location" : "")
+              ? " · Approximate location" : "")
           : ""
         textFormat: Text.PlainText
         color: root.textColor
         font.family: root.fontFamily
-        font.pixelSize: 12
+        font.pixelSize: root.tooltipFontSize
         elide: Text.ElideRight
       }
 
@@ -957,11 +959,11 @@ Item {
         width: parent.width
         visible: tooltip.landing && tooltip.station
           && tooltip.station.estimatedLocation === true
-        text: "approximate location"
+        text: "Approximate location"
         textFormat: Text.PlainText
         color: root.withAlpha(root.textColor, 0.66)
         font.family: root.fontFamily
-        font.pixelSize: 11
+        font.pixelSize: root.tooltipDetailFontSize
       }
     }
   }

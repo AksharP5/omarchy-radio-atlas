@@ -498,24 +498,6 @@ function nearestVisibleStation(stations, centreLatitude, centreLongitude, exclud
   return preferred || nearest
 }
 
-function stationAt(stations, x, y, width, height, scale, centreLatitude, centreLongitude, hitRadius) {
-  var rows = Array.isArray(stations) ? stations : []
-  var nearest = null
-  var nearestDistance = Number(hitRadius || 12)
-
-  for (var i = 0; i < rows.length; i++) {
-    var position = stationPosition(rows[i], width, height, scale, centreLatitude, centreLongitude)
-    if (!position) continue
-    var dx = position.x - x
-    var dy = position.y - y
-    var distance = Math.sqrt(dx * dx + dy * dy)
-    if (distance > nearestDistance) continue
-    nearest = rows[i]
-    nearestDistance = distance
-  }
-  return nearest
-}
-
 function mergeGeoStations(primary, secondary, countries) {
   var rows = mergeStations(primary, secondary, 5500)
   var output = []
