@@ -209,6 +209,34 @@ TestCase {
       globe.backgroundColor))
   }
 
+  function test_activeCountryOutlineStaysInsideTheSphere() {
+    globe.stations = []
+    globe.selectedStation = null
+    globe.globeScale = 1
+    globe.centreLatitude = 0
+    globe.centreLongitude = 0
+    // A border that zigzags across the left limb, like a jagged inland border seen edge-on.
+    var ring = [[-70, -20]]
+    for (var latitude = -20; latitude <= 20; latitude += 2)
+      ring.push([latitude % 4 === 0 ? -89.4 : -90.6, latitude])
+    ring.push([-70, 20], [-70, -20])
+    globe.countries = [{ properties: { code: "LM" }, geometry: { type: "Polygon", coordinates: [ring] } }]
+    globe.activeCountryCode = "LM"
+    wait(100)
+    var image = grabImage(globe)
+    var edge = globe.width / 2 - globe.radius()
+    var leaks = []
+    for (var y = globe.height / 2 - 120; y <= globe.height / 2 + 120; y += 2) {
+      for (var offset = 1; offset <= 3; offset++) {
+        // The grey sphere outline antialiases here; only the orange accent is a leak.
+        var colour = image.pixel(Math.round(edge - offset), Math.round(y))
+        if (colour.r - colour.b > 0.04) leaks.push(offset + "px at y=" + y)
+      }
+    }
+    globe.activeCountryCode = ""
+    compare(leaks.join(", "), "", "the active outline must not spill past the limb")
+  }
+
   function test_zoomControls() {
     globe.globeScale = 1
     verify(globe.canZoomIn)
@@ -304,8 +332,11 @@ TestCase {
     var styleChanges = 0
     var fillColor = null
     var fills = []
+    var saved = []
     var context = {
       beginPath: function() {}, moveTo: function() {}, lineTo: function() {}, closePath: function() {},
+      arc: function() {}, clip: function() {},
+      save: function() { saved.push(fillColor) }, restore: function() { fillColor = saved.pop() },
       fill: function() { fills.push(fillColor) }, stroke: function() {}
     }
     for (var style of ["fillStyle", "strokeStyle", "lineWidth"])
@@ -315,7 +346,7 @@ TestCase {
       })
     item.paintCountries(context, 400, 300, item.radius())
     compare(fills.length, 100)
-    compare(styleChanges, 9)
+    compare(styleChanges, 6, "land styles are set once and restored after the active country")
     verify(Qt.colorEqual(fills[0], item.withAlpha(item.landColor, 0.9)))
     verify(Qt.colorEqual(fills[26], item.withAlpha(item.accentColor, 0.38)))
     verify(Qt.colorEqual(fills[27], item.withAlpha(item.landColor, 0.9)))
@@ -325,7 +356,8 @@ TestCase {
     var fills = 0
     var context = {
       beginPath: function() {}, moveTo: function() {}, lineTo: function() {}, closePath: function() {},
-      arc: function() {}, fill: function() { fills++ }, stroke: function() {}
+      arc: function() {}, clip: function() {}, save: function() {}, restore: function() {},
+      fill: function() { fills++ }, stroke: function() {}
     }
     for (var style of ["fillStyle", "strokeStyle", "lineWidth"])
       Object.defineProperty(context, style, { set: function(value) {} })
@@ -394,9 +426,9 @@ TestCase {
     item.globeScale = 1.8
     compare(item.detailActive, true)
     compare(item.preparedCountries[0].rings[0].world.length, detailedPoints, "a close zoom draws the detailed map")
-    item.globeScale = 1.6
+    item.globeScale = 1.7
     compare(item.detailActive, true, "the detailed map stays until the zoom drops below the exit limit")
-    item.globeScale = 1.49
+    item.globeScale = 1.5
     compare(item.detailActive, false)
     compare(item.preparedCountries[0].rings[0].world.length, worldPoints)
   }

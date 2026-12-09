@@ -22,7 +22,7 @@ Item {
   // The detailed map takes over at detailScaleEnter and gives way again below
   // detailScaleExit, so a zoom that rests near the limit does not flip maps.
   property real detailScaleEnter: 1.8
-  property real detailScaleExit: 1.5
+  property real detailScaleExit: 1.6
   readonly property bool canZoomIn: (zoomAnimation.running ? zoomAnimation.to : globeScale) < maximumScale - 0.001
   readonly property bool canZoomOut: (zoomAnimation.running ? zoomAnimation.to : globeScale) > minimumScale + 0.001
   property real longitudeSensitivity: 0.22
@@ -358,6 +358,11 @@ Item {
       var country = rows[i]
       var active = country.code === activeCode
       if (active) {
+        // Clip only the active country: its thicker outline would spill past the limb.
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
+        ctx.clip()
         ctx.fillStyle = activeFill
         ctx.strokeStyle = activeStroke
         ctx.lineWidth = 1.5
@@ -458,11 +463,7 @@ Item {
           previousDepth = currentDepth
         }
       }
-      if (active) {
-        ctx.fillStyle = landFill
-        ctx.strokeStyle = landStroke
-        ctx.lineWidth = 0.7
-      }
+      if (active) ctx.restore()
     }
   }
 
@@ -543,7 +544,6 @@ Item {
     // Background and the shaded sphere live on sphereCanvas, which only
     // repaints on size, zoom or colour changes, not on every rotation.
     ctx.reset()
-    ctx.clearRect(0, 0, globeCanvas.width, globeCanvas.height)
 
     paintGrid(ctx, centreX, centreY, globeRadius)
     paintCountries(ctx, centreX, centreY, globeRadius)

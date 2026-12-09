@@ -209,7 +209,7 @@ function ringBounds(world) {
   }
 
   var length = Math.sqrt(x * x + y * y + z * z)
-  var never = { x: 0, y: 0, z: 1, hideBelow: -2, frontAbove: 2, reach: 2 }
+  var never = { x: 0, y: 0, z: 1, edge: 2, reach: 2 }
   if (!(length > 1e-9)) return never
   x /= length
   y /= length
@@ -225,7 +225,7 @@ function ringBounds(world) {
   var angle = Math.acos(clamp(nearest, -1, 1)) + 1e-6
   if (angle >= Math.PI / 2) return never
   var sine = Math.sin(angle)
-  return { x: x, y: y, z: z, hideBelow: -sine, frontAbove: sine, reach: 2 * Math.sin(angle / 2) }
+  return { x: x, y: y, z: z, edge: sine, reach: 2 * Math.sin(angle / 2) }
 }
 
 // True when a ring cannot change the picture: it lies wholly on the far side of
@@ -235,8 +235,8 @@ function ringIsCulled(bounds, sinLatitude, cosLatitude, sinLongitude, cosLongitu
                       centreX, centreY, radius, width, height) {
   var horizontal = bounds.x * cosLongitude + bounds.y * sinLongitude
   var depth = sinLatitude * bounds.z + cosLatitude * horizontal
-  if (depth < bounds.hideBelow) return true
-  if (depth <= bounds.frontAbove) return false
+  if (depth < -bounds.edge) return true
+  if (depth <= bounds.edge) return false
 
   var screenX = centreX + (bounds.y * cosLongitude - bounds.x * sinLongitude) * radius
   var screenY = centreY - (cosLatitude * bounds.z - sinLatitude * horizontal) * radius

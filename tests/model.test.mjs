@@ -438,8 +438,7 @@ function project(world, v) {
 {
   const square = unitRing([[-3, -3], [3, -3], [3, 3], [-3, 3], [-3, -3]])
   const bounds = model.ringBounds(square)
-  assert.ok(bounds.frontAbove > 0 && bounds.frontAbove < 0.1, "A small ring has a small cap")
-  approximatelyEqual(bounds.hideBelow, -bounds.frontAbove)
+  assert.ok(bounds.edge > 0 && bounds.edge < 0.1, "A small ring has a small cap")
   assert.equal(isCulled(bounds, view(0, 0, 1)), false, "A ring in the middle of the view is drawn")
   assert.equal(isCulled(bounds, view(0, 180, 1)), true, "A ring on the far side is skipped")
   assert.equal(isCulled(bounds, view(0, 90, 1)), false, "A ring on the limb is drawn as before")
@@ -450,7 +449,7 @@ function project(world, v) {
 
   const ring = unitRing([[-170, 60], [170, 60], [170, 80], [-170, 80]])
   const acrossAntimeridian = model.ringBounds(ring)
-  assert.ok(acrossAntimeridian.frontAbove < 0.5, "A ring across the antimeridian keeps a small cap")
+  assert.ok(acrossAntimeridian.edge < 0.5, "A ring across the antimeridian keeps a small cap")
   assert.equal(isCulled(acrossAntimeridian, view(70, 180, 1)), false, "A ring across the antimeridian is drawn when facing the view")
   assert.equal(isCulled(acrossAntimeridian, view(-30, 0, 1)), true, "A ring across the antimeridian is skipped when facing away")
 
