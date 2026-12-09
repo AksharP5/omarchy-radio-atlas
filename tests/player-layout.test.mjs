@@ -460,6 +460,24 @@ TestCase {
     compare(lastOutput, "unchanged", "Hidden output choices must not consume playback keys")
   }
 
+  function test_hiddenTrackCopyReleasesKeyboard() {
+    width = 390
+    playerRunning = true
+    playerStopped = false
+    playingTrackTitle = "A song"
+    verify(waitForPolish(root.Window.window))
+    trackCopyMouse.forceActiveFocus(Qt.TabFocusReason)
+    trackCopied = false
+    keyClick(Qt.Key_Return)
+    verify(trackCopied, "Enter must copy the focused track")
+    playerStopped = true
+    verify(keyCatcher.activeFocus, "Hiding the track must return focus to the panel")
+    lastAction = ""
+    keyClick(Qt.Key_Space)
+    compare(lastAction, "toggle", "Space must reach playback after the track hides")
+    playerStopped = false
+  }
+
   function test_closingOutputMenuPreservesSearchFocus() {
     outputMenuOpen = true
     searchField.forceActiveFocus()

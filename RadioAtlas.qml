@@ -2208,7 +2208,9 @@ Item {
                 enabled: parent.visible && root.trackCopyText !== ""
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                activeFocusOnTab: enabled
+                activeFocusOnTab: true
+                // A disabled MouseArea keeps focus and would swallow Space and Enter.
+                onEnabledChanged: if (!enabled && activeFocus) keyCatcher.forceActiveFocus()
                 Accessible.role: Accessible.Button
                 Accessible.name: (root.trackCopied ? "Copied: " : "Copy: ") + root.trackCopyText
                 Accessible.onPressAction: root.copyTrack()

@@ -18,7 +18,7 @@ T.TextArea {
   readonly property var borderSpec: Border.controlSpec(activeFocus ? "focus" : hovered ? "hover-cursor" : "normal", foreground, accent)
   signal accepted()
 
-  Accessible.name: placeholderText || "Search"
+  Accessible.name: placeholderText
   textFormat: TextEdit.PlainText
   wrapMode: TextEdit.NoWrap
   selectByMouse: true
