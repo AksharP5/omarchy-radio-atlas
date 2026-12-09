@@ -61,8 +61,6 @@ Item {
   readonly property var hitCountries: detailActive ? countries : worldCountries
   property var preparedGrid: []
   property var preparedStations: []
-  property var sphereGradient: null
-  property string sphereGradientKey: ""
 
   signal stationActivated(var station)
   signal countryActivated(string code, string name)
@@ -227,7 +225,7 @@ Item {
 
   function prepareCountryGeometry(source) {
     var output = []
-    var rows = Array.isArray(source) ? source : (Array.isArray(countries) ? countries : [])
+    var rows = Array.isArray(source) ? source : []
     for (var i = 0; i < rows.length; i++) {
       var feature = rows[i]
       if (!feature || !feature.geometry) continue
@@ -547,11 +545,9 @@ Item {
     ctx.reset()
     ctx.clearRect(0, 0, globeCanvas.width, globeCanvas.height)
 
-    ctx.save()
     paintGrid(ctx, centreX, centreY, globeRadius)
     paintCountries(ctx, centreX, centreY, globeRadius)
     paintSignals(ctx)
-    ctx.restore()
 
     ctx.beginPath()
     ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
