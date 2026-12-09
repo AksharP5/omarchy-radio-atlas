@@ -141,7 +141,7 @@ mp.register_event("end-file", function(event)
       position = station_position,
       entry_id = event.playlist_entry_id,
       message = station_loaded and "Stream disconnected" or "Station could not be played",
-      detail = empty_playlist and "Station playlist is empty" or clean_text(event.file_error or event.error, 200)
+      detail = empty_playlist and "Station playlist is empty" or clean_text(event.file_error, 200)
     }
     mp.set_property_native("user-data/radio-atlas-failure", failure)
   end
