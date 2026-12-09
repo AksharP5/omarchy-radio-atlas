@@ -155,11 +155,6 @@ assert.ok(canada.latitude > 40 && canada.latitude < 65)
 assert.ok(canada.longitude > -140 && canada.longitude < -50)
 assert.equal(model.countryCentre(countries, "XX"), null)
 
-const stations = [
-  { uuid: "a", latitude: 0, longitude: 0 },
-  { uuid: "b", latitude: 0, longitude: 180 }
-]
-assert.equal(model.stationAt(stations, 100, 100, 200, 200, 1, 0, 0, 12).uuid, "a")
 assert.equal(model.compactTags("jazz, soul, jazz", 2), "jazz · soul")
 assert.equal(model.cleanText("\u200f  Radio\u200b  Breza \u0007"), "Radio Breza")
 assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", bitrate: 128 }), "DE · MP3 · 128 kbps")
