@@ -4,7 +4,10 @@ import "RadioModel.js" as RadioModel
 Item {
   id: root
 
+  // Detailed map, drawn once zoomed in, and the lighter world-view map, drawn
+  // at world zoom. Without worldCountries the detailed map is always drawn.
   property var countries: []
+  property var worldCountries: []
   property var stations: []
   property var selectedStation: null
   readonly property string selectedStationUuid: selectedStation ? String(selectedStation.uuid || "") : ""
@@ -16,6 +19,10 @@ Item {
   property real globeScale: 1
   property real minimumScale: 0.72
   property real maximumScale: 24
+  // The detailed map takes over at detailScaleEnter and gives way again below
+  // detailScaleExit, so a zoom that rests near the limit does not flip maps.
+  property real detailScaleEnter: 1.8
+  property real detailScaleExit: 1.6
   readonly property bool canZoomIn: (zoomAnimation.running ? zoomAnimation.to : globeScale) < maximumScale - 0.001
   readonly property bool canZoomOut: (zoomAnimation.running ? zoomAnimation.to : globeScale) > minimumScale + 0.001
   property real longitudeSensitivity: 0.22
@@ -48,11 +55,14 @@ Item {
   property real kineticVelocityY: 0
   property int kineticLaunchGeneration: 0
   property bool suppressNextTap: false
+  property bool detailActive: true
   property var preparedCountries: []
+  property var preparedDetailed: []
+  property var preparedWorld: []
+  // Clicks are tested against the map that is drawn.
+  readonly property var hitCountries: detailActive ? countries : worldCountries
   property var preparedGrid: []
   property var preparedStations: []
-  property var sphereGradient: null
-  property string sphereGradientKey: ""
 
   signal stationActivated(var station)
   signal countryActivated(string code, string name)
@@ -215,9 +225,9 @@ Item {
     return output
   }
 
-  function prepareCountryGeometry() {
+  function prepareCountryGeometry(source) {
     var output = []
-    var rows = Array.isArray(countries) ? countries : []
+    var rows = Array.isArray(source) ? source : []
     for (var i = 0; i < rows.length; i++) {
       var feature = rows[i]
       if (!feature || !feature.geometry) continue
@@ -228,7 +238,11 @@ Item {
       for (var p = 0; p < polygons.length; p++) {
         var ring = polygons[p] && polygons[p][0]
         var prepared = prepareCoordinates(ring, false)
-        if (prepared.length >= 9) rings.push({ world: prepared, projected: new Array(prepared.length) })
+        if (prepared.length >= 9) rings.push({
+          world: prepared,
+          projected: new Array(prepared.length),
+          bounds: RadioModel.ringBounds(prepared)
+        })
       }
       if (rings.length === 0) continue
       output.push({
@@ -277,6 +291,14 @@ Item {
       })
     }
     return output
+  }
+
+  function refreshCountryDetail() {
+    var hasWorld = Array.isArray(worldCountries) && worldCountries.length > 0
+    detailActive = !hasWorld
+      || RadioModel.nextCountryDetail(detailActive, globeScale, detailScaleEnter, detailScaleExit)
+    var next = detailActive ? preparedDetailed : preparedWorld
+    if (next !== preparedCountries) preparedCountries = next
   }
 
   function paintCurve(ctx, coordinates, centreX, centreY, globeRadius,
@@ -329,6 +351,8 @@ Item {
     var landStroke = withAlpha(outlineColor, 0.34)
     var activeFill = withAlpha(accentColor, 0.38)
     var activeStroke = withAlpha(accentColor, 0.95)
+    var canvasWidth = globeCanvas.width
+    var canvasHeight = globeCanvas.height
     ctx.fillStyle = landFill
     ctx.strokeStyle = landStroke
     ctx.lineWidth = 0.7
@@ -336,6 +360,11 @@ Item {
       var country = rows[i]
       var active = country.code === activeCode
       if (active) {
+        // Clip only the active country: its thicker outline would spill past the limb.
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
+        ctx.clip()
         ctx.fillStyle = activeFill
         ctx.strokeStyle = activeStroke
         ctx.lineWidth = 1.5
@@ -343,6 +372,11 @@ Item {
 
       for (var ringIndex = 0; ringIndex < country.rings.length; ringIndex++) {
         var geometry = country.rings[ringIndex]
+        // Skip rings that are wholly on the far side or off the canvas. Rings that
+        // may cross the limb are always drawn, because their fill follows it.
+        if (RadioModel.ringIsCulled(geometry.bounds, sinLatitude, cosLatitude,
+              sinLongitude, cosLongitude, centreX, centreY, globeRadius,
+              canvasWidth, canvasHeight)) continue
         var ring = geometry.world
         var projected = geometry.projected
         var points = Math.floor(ring.length / 3)
@@ -431,11 +465,7 @@ Item {
           previousDepth = currentDepth
         }
       }
-      if (active) {
-        ctx.fillStyle = landFill
-        ctx.strokeStyle = landStroke
-        ctx.lineWidth = 0.7
-      }
+      if (active) ctx.restore()
     }
   }
 
@@ -460,6 +490,12 @@ Item {
     var activeColor = accentColor
     var selectedOutline = withAlpha(activeColor, 0.72)
     var highlightedOutline = withAlpha(activeColor, 0.92)
+    // Clip markers only. Country fill stays unclipped so horizon-cut rings and
+    // the culling path keep the cheaper no-clip paint.
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
+    ctx.clip()
     ctx.fillStyle = markerColor
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i]
@@ -498,6 +534,7 @@ Item {
       }
     }
     ctx.globalAlpha = 1
+    ctx.restore()
   }
 
   function paintGlobe(ctx) {
@@ -506,35 +543,13 @@ Item {
     var globeRadius = radius()
     if (!isFinite(globeRadius) || globeRadius <= 0) return
 
+    // Background and the shaded sphere live on sphereCanvas, which only
+    // repaints on size, zoom or colour changes, not on every rotation.
     ctx.reset()
-    ctx.fillStyle = backgroundColor
-    ctx.fillRect(0, 0, globeCanvas.width, globeCanvas.height)
 
-    // Rebuild the sphere gradient only when its geometry or colour changes.
-    var gradientKey = centreX + "," + centreY + "," + globeRadius + "," + sphereColor
-    if (!sphereGradient || sphereGradientKey !== gradientKey) {
-      sphereGradient = ctx.createRadialGradient(
-        centreX - globeRadius * 0.28, centreY - globeRadius * 0.32, globeRadius * 0.04,
-        centreX, centreY, globeRadius)
-      sphereGradient.addColorStop(0, withAlpha(Qt.lighter(sphereColor, 1.7), 1))
-      sphereGradient.addColorStop(0.62, sphereColor)
-      sphereGradient.addColorStop(1, Qt.darker(sphereColor, 1.8))
-      sphereGradientKey = gradientKey
-    }
-    var sphere = sphereGradient
-    ctx.beginPath()
-    ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
-    ctx.fillStyle = sphere
-    ctx.fill()
-
-    ctx.save()
-    ctx.beginPath()
-    ctx.arc(centreX, centreY, globeRadius - 0.5, 0, Math.PI * 2)
-    ctx.clip()
     paintGrid(ctx, centreX, centreY, globeRadius)
     paintCountries(ctx, centreX, centreY, globeRadius)
     paintSignals(ctx)
-    ctx.restore()
 
     ctx.beginPath()
     ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
@@ -575,15 +590,21 @@ Item {
       normalizedX, normalizedY, centreLatitude, centreLongitude)
     if (!coordinate) return
     var country = RadioModel.countryAt(
-      countries, coordinate.latitude, coordinate.longitude)
+      hitCountries, coordinate.latitude, coordinate.longitude)
     if (!country || !country.code || country.code === "-99") return
     countryActivated(String(country.code).toUpperCase(), String(country.name || country.code))
   }
 
   onCountriesChanged: {
-    preparedCountries = prepareCountryGeometry()
+    preparedDetailed = prepareCountryGeometry(countries)
+    refreshCountryDetail()
     globeCanvas.requestPaint()
     if (activeCountryCode) focusCountry(activeCountryCode)
+  }
+  onWorldCountriesChanged: {
+    preparedWorld = prepareCountryGeometry(worldCountries)
+    refreshCountryDetail()
+    globeCanvas.requestPaint()
   }
   onStationsChanged: {
     preparedStations = prepareStationGeometry()
@@ -595,8 +616,7 @@ Item {
     globeCanvas.requestPaint()
   }
   onActiveCountryCodeChanged: globeCanvas.requestPaint()
-  onBackgroundColorChanged: globeCanvas.requestPaint()
-  onSphereColorChanged: globeCanvas.requestPaint()
+  onSphereColorChanged: sphereCanvas.requestPaint()
   onLandColorChanged: globeCanvas.requestPaint()
   onGridColorChanged: globeCanvas.requestPaint()
   onOutlineColorChanged: globeCanvas.requestPaint()
@@ -611,15 +631,19 @@ Item {
     globeCanvas.requestPaint()
   }
   onGlobeScaleChanged: {
+    refreshCountryDetail()
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onWidthChanged: {
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onHeightChanged: {
     updateHighlightPosition()
+    sphereCanvas.requestPaint()
     globeCanvas.requestPaint()
   }
   onHighlightedStationChanged: {
@@ -630,6 +654,36 @@ Item {
     if (!visible) {
       stopKineticRotation(true)
       stopZoomAnimation()
+    }
+  }
+
+  Rectangle {
+    anchors.fill: parent
+    color: root.backgroundColor
+  }
+
+  Canvas {
+    id: sphereCanvas
+    anchors.fill: parent
+    renderStrategy: Canvas.Cooperative
+    onPaint: {
+      var ctx = getContext("2d")
+      if (!ctx) return
+      ctx.reset()
+      var globeRadius = root.radius()
+      if (!isFinite(globeRadius) || globeRadius <= 0) return
+      var centreX = width / 2
+      var centreY = height / 2
+      var sphere = ctx.createRadialGradient(
+        centreX - globeRadius * 0.28, centreY - globeRadius * 0.32, globeRadius * 0.04,
+        centreX, centreY, globeRadius)
+      sphere.addColorStop(0, root.withAlpha(Qt.lighter(root.sphereColor, 1.7), 1))
+      sphere.addColorStop(0.62, root.sphereColor)
+      sphere.addColorStop(1, Qt.darker(root.sphereColor, 1.8))
+      ctx.beginPath()
+      ctx.arc(centreX, centreY, globeRadius, 0, Math.PI * 2)
+      ctx.fillStyle = sphere
+      ctx.fill()
     }
   }
 
@@ -649,7 +703,9 @@ Item {
 
   Component.onCompleted: {
     preparedGrid = prepareGridGeometry()
-    preparedCountries = prepareCountryGeometry()
+    preparedDetailed = prepareCountryGeometry(countries)
+    preparedWorld = prepareCountryGeometry(worldCountries)
+    refreshCountryDetail()
     preparedStations = prepareStationGeometry()
     globeCanvas.requestPaint()
   }

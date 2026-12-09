@@ -378,4 +378,130 @@ assert.deepEqual(Array.from(model.stationWindow([
   { uuid: "too-large", name: "x".repeat(model.maximumSelectionBytes) }
 ], "too-large", 500)), [])
 
+// Country detail follows the zoom, with a gap so a resting zoom does not flip maps.
+assert.equal(model.nextCountryDetail(false, 1.79, 1.8, 1.5), false)
+assert.equal(model.nextCountryDetail(false, 1.8, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.6, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.5, 1.8, 1.5), true)
+assert.equal(model.nextCountryDetail(true, 1.49, 1.8, 1.5), false)
+{
+  let detailed = false
+  const switches = []
+  for (const scale of [1, 1.6, 1.79, 1.81, 1.7, 1.55, 1.52, 1.6, 1.49, 1.7, 1.79]) {
+    const next = model.nextCountryDetail(detailed, scale, 1.8, 1.5)
+    if (next !== detailed) switches.push(scale)
+    detailed = next
+  }
+  assert.deepEqual(switches, [1.81, 1.49], "A zoom that rests between the limits must not flip the map")
+}
+
+// Ring culling: a ring is skipped only when it cannot change the picture.
+function unitRing(points) {
+  return points.flatMap(([longitude, latitude]) => {
+    const lat = latitude * Math.PI / 180
+    const lon = longitude * Math.PI / 180
+    return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]
+  })
+}
+function view(latitude, longitude, scale, width = 800, height = 600) {
+  const lat = latitude * Math.PI / 180
+  const lon = longitude * Math.PI / 180
+  return {
+    sinLatitude: Math.sin(lat), cosLatitude: Math.cos(lat),
+    sinLongitude: Math.sin(lon), cosLongitude: Math.cos(lon),
+    centreX: width / 2, centreY: height / 2,
+    radius: Math.min(width, height) * 0.44 * scale, width, height
+  }
+}
+function isCulled(bounds, v) {
+  return model.ringIsCulled(bounds, v.sinLatitude, v.cosLatitude, v.sinLongitude, v.cosLongitude,
+    v.centreX, v.centreY, v.radius, v.width, v.height)
+}
+function project(world, v) {
+  const points = []
+  for (let i = 0; i < world.length; i += 3) {
+    const horizontal = world[i] * v.cosLongitude + world[i + 1] * v.sinLongitude
+    points.push({
+      x: v.centreX + (world[i + 1] * v.cosLongitude - world[i] * v.sinLongitude) * v.radius,
+      y: v.centreY - (v.cosLatitude * world[i + 2] - v.sinLatitude * horizontal) * v.radius,
+      depth: v.sinLatitude * world[i + 2] + v.cosLatitude * horizontal
+    })
+  }
+  return points
+}
+
+{
+  const square = unitRing([[-3, -3], [3, -3], [3, 3], [-3, 3], [-3, -3]])
+  const bounds = model.ringBounds(square)
+  assert.ok(bounds.edge > 0 && bounds.edge < 0.1, "A small ring has a small cap")
+  assert.equal(isCulled(bounds, view(0, 0, 1)), false, "A ring in the middle of the view is drawn")
+  assert.equal(isCulled(bounds, view(0, 180, 1)), true, "A ring on the far side is skipped")
+  assert.equal(isCulled(bounds, view(0, 90, 1)), false, "A ring on the limb is drawn as before")
+  assert.equal(isCulled(bounds, view(0, 93, 1)), false, "A ring just past the limb is drawn as before")
+  assert.equal(isCulled(bounds, view(0, 0, 12, 800, 600)), false)
+  assert.equal(isCulled(bounds, view(0, 40, 12)), true, "A near-side ring far off the canvas is skipped")
+  assert.equal(isCulled(bounds, view(30, 0, 1.5)), false, "A near-side ring that is still on the canvas is drawn")
+
+  const ring = unitRing([[-170, 60], [170, 60], [170, 80], [-170, 80]])
+  const acrossAntimeridian = model.ringBounds(ring)
+  assert.ok(acrossAntimeridian.edge < 0.5, "A ring across the antimeridian keeps a small cap")
+  assert.equal(isCulled(acrossAntimeridian, view(70, 180, 1)), false, "A ring across the antimeridian is drawn when facing the view")
+  assert.equal(isCulled(acrossAntimeridian, view(-30, 0, 1)), true, "A ring across the antimeridian is skipped when facing away")
+
+  const wide = model.ringBounds(unitRing([[0, 0], [120, 0], [240, 0]]))
+  assert.equal(isCulled(wide, view(0, 0, 1)), false, "A ring wider than a hemisphere is never skipped")
+  assert.equal(isCulled(wide, view(0, 180, 1)), false)
+  const empty = model.ringBounds([])
+  assert.equal(isCulled(empty, view(0, 0, 1)), false, "A ring without points is never skipped")
+}
+
+// On the real maps, every skipped ring is off screen, and no ring that crosses the limb is skipped.
+for (const name of ["countries.json", "countries-world.json"]) {
+  const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
+  const rings = []
+  for (const feature of features) {
+    const polygons = feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates
+    for (const polygon of polygons) rings.push(unitRing(polygon[0]))
+  }
+  const bounds = rings.map(ring => model.ringBounds(ring))
+  let skipped = 0
+  let drawn = 0
+  let wholeWorld = 0
+  let deepDrawn = 0
+  for (const latitude of [-75, -40, 0, 18, 40, 62, 78]) {
+    for (let longitude = -180; longitude < 180; longitude += 20) {
+      for (const scale of [0.72, 1, 1.8, 3, 12, 24]) {
+        const v = view(latitude, longitude, scale)
+        rings.forEach((ring, index) => {
+          const points = project(ring, v)
+          const culled = isCulled(bounds[index], v)
+          const hidden = points.every(point => point.depth < 0)
+          const near = points.every(point => point.depth >= 0)
+          if (!hidden && !near) {
+            assert.equal(culled, false, `${name}: ring ${index} crosses the limb at ${latitude},${longitude} x${scale}`)
+          }
+          if (culled) {
+            skipped += 1
+            if (!hidden) {
+              assert.ok(near, `${name}: ring ${index} skipped while partly visible`)
+              const minX = Math.min(...points.map(point => point.x)) - 2
+              const maxX = Math.max(...points.map(point => point.x)) + 2
+              const minY = Math.min(...points.map(point => point.y)) - 2
+              const maxY = Math.max(...points.map(point => point.y)) + 2
+              assert.ok(maxX < 0 || minX > v.width || maxY < 0 || minY > v.height,
+                `${name}: ring ${index} skipped while on the canvas at ${latitude},${longitude} x${scale}`)
+            }
+          } else {
+            drawn += 1
+            if (scale === 12) deepDrawn += 1
+          }
+          if (scale === 12) wholeWorld += 1
+        })
+      }
+    }
+  }
+  assert.ok(skipped > drawn * 0.5, `${name}: culling should skip most rings across these views`)
+  assert.ok(deepDrawn < wholeWorld * 0.2, `${name}: a deep zoom should draw few rings`)
+}
+
 console.log("RadioModel tests passed")

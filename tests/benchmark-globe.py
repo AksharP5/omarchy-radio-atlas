@@ -32,6 +32,9 @@ with tempfile.TemporaryDirectory(prefix="atlas-perf-") as temporary:
     (directory / "Globe.qml").write_text(globe)
     shutil.copyfile(project / "RadioModel.js", directory / "RadioModel.js")
     shutil.copyfile(project / "assets/countries.json", directory / "countries.json")
+    world_map = project / "assets/countries-world.json"
+    if world_map.exists():
+        shutil.copyfile(world_map, directory / "countries-world.json")
     (directory / "tst_profile.qml").write_text('''
 import QtQuick
 import QtTest
@@ -49,6 +52,13 @@ TestCase {
     request.open("GET", Qt.resolvedUrl("countries.json"), false)
     request.send()
     globe.countries = JSON.parse(request.responseText).features
+    // Older Globe.qml files have no separate world-view map.
+    if (globe.worldCountries !== undefined) {
+      var world = new XMLHttpRequest()
+      world.open("GET", Qt.resolvedUrl("countries-world.json"), false)
+      world.send()
+      if (world.responseText) globe.worldCountries = JSON.parse(world.responseText).features
+    }
     var stations = []
     for (var i = 0; i < 5000; i++) stations.push({uuid: "s" + i,
       latitude: ((i * 37) % 17000) / 100 - 85,
