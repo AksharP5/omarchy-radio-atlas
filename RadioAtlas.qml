@@ -2507,7 +2507,9 @@ Item {
                 model: root.outputChoices
                 spacing: Style.spacing.xs
                 // Retain output buttons so scrolling cannot reorder Tab traversal.
-                cacheBuffer: contentHeight
+                // A fixed buffer: binding to contentHeight loops (the buffer creates
+                // delegates, which changes contentHeight) and goes negative when empty.
+                cacheBuffer: 10000
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
