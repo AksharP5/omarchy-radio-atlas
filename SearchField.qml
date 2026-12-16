@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // TextArea checks clipboard formats without fetching their contents. TextInput
@@ -9,8 +10,8 @@ import qs.Ui
 T.TextArea {
   id: root
 
-  property color foreground: Color.foreground
-  property color accent: Color.accent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
   property int maximumLength: 128
   property int editRevision: 0
   property real horizontalOffset: 0
