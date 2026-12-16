@@ -326,7 +326,7 @@ TestCase {
       { tag: "external-stop", paused: false, stopped: true, error: "",
         status: "Stopped", action: "Play", icon: "\\uf04b", active: false, tooltip: "Radio stopped" },
       { tag: "stream-failed", paused: true, stopped: false, error: "Stream disconnected",
-        status: "Stream disconnected. Play to retry, or Next.", action: "Retry station",
+        status: "Stream disconnected · Play to retry, or Next", action: "Retry station",
         icon: "\\uf04b", active: false, tooltip: "Stream disconnected:" }
     ]
   }
@@ -458,6 +458,24 @@ TestCase {
     keyClick(Qt.Key_Return)
     compare(lastAction, "selected", "Enter must play the selected station")
     compare(lastOutput, "unchanged", "Hidden output choices must not consume playback keys")
+  }
+
+  function test_hiddenTrackCopyReleasesKeyboard() {
+    width = 390
+    playerRunning = true
+    playerStopped = false
+    playingTrackTitle = "A song"
+    verify(waitForPolish(root.Window.window))
+    trackCopyMouse.forceActiveFocus(Qt.TabFocusReason)
+    trackCopied = false
+    keyClick(Qt.Key_Return)
+    verify(trackCopied, "Enter must copy the focused track")
+    playerStopped = true
+    verify(keyCatcher.activeFocus, "Hiding the track must return focus to the panel")
+    lastAction = ""
+    keyClick(Qt.Key_Space)
+    compare(lastAction, "toggle", "Space must reach playback after the track hides")
+    playerStopped = false
   }
 
   function test_closingOutputMenuPreservesSearchFocus() {

@@ -27,8 +27,7 @@ presentation, and input latency. They are not an FPS measurement. World-view
 run means ranged from 4.089 to 4.144 ms before and 3.567 to 4.367 ms after.
 One patched world-view run had an 8 ms 95th percentile; the other four had 4 ms.
 The baseline runs each had a 5 ms 95th percentile. Tail latency is not claimed
-to improve. The raw run summaries are in
-[globe-brushes.json](../.github/pr-evidence/globe-brushes.json).
+to improve. Repeat the benchmark below to regenerate raw per-run summaries.
 
 All 16 matching complete renders were byte-identical across eight views in
 dark and light themes, including both poles, the dateline, and deep zoom.

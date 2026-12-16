@@ -222,7 +222,7 @@ assert.deepEqual(changedCountry.requests, [["world"], ["country", "GB"]],
 changedCountry.finish([], 1)
 changedCountry.flush()
 assert.deepEqual(changedCountry.requests, [["world"], ["country", "GB"]])
-assert.equal(changedCountry.context.fetchError, "Radio Browser is unavailable. Try again shortly.",
+assert.equal(changedCountry.context.fetchError, "Radio Browser is unavailable · Try again shortly",
   "The current country's network failure must remain visible")
 assert.equal(changedCountry.context.fetching, false)
 

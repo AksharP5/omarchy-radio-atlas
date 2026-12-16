@@ -1,7 +1,15 @@
 # Map data
 
-`countries.json` is derived from Natural Earth's 1:110m Admin 0 Countries data.
+Both maps are built by `tools/build-countries.sh` from Natural Earth's
+Admin 0 Countries data (v5.1.2). The country set and names follow the 1:110m
+dataset; Somaliland and Northern Cyprus use the codes SO and CY.
 Natural Earth data is in the public domain.
+
+- `countries.json` is the detailed map. Geometry comes from the 1:50m dataset,
+  simplified topologically with mapshaper (`keep-shapes`, 15% of vertices) so
+  shared borders stay aligned. The globe draws it once zoomed in.
+- `countries-world.json` is the world-view map. Geometry is the 1:110m dataset
+  as published, rounded to 0.01 degrees. The globe draws it at world zoom.
 
 Source: https://www.naturalearthdata.com/
 

@@ -20,6 +20,7 @@ T.TextArea {
   // Shift+Enter: the owner may treat the text as a seed instead of a query.
   signal alternateAccepted()
 
+  Accessible.name: placeholderText
   textFormat: TextEdit.PlainText
   wrapMode: TextEdit.NoWrap
   selectByMouse: true
