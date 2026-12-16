@@ -3,9 +3,8 @@ import fs from "node:fs"
 import vm from "node:vm"
 
 const source = fs.readFileSync(new URL("../RadioAtlas.qml", import.meta.url), "utf8")
-const names = ["youtubeLibraryDisplay", "toggleYoutubeShowAll", "setYoutubeList", "showYoutubeLibrary",
-  "leaveYoutubePlaylist", "startYoutubeSort", "applyYoutubeSort", "startYoutubeRadio", "startYoutube",
-  "applyYoutubeRows", "startYoutubeSearchRadio", "openYoutubePlaylist", "playSelected", "playlistScope"]
+const names = ["isYoutubeRow", "setYoutubeResults", "showYoutube", "startYoutube",
+  "applyYoutubeRows", "startYoutubeSearch", "playSelected", "playlistScope"]
 const functions = names.map(name => {
   const match = source.match(new RegExp("  function " + name + "\\([\\s\\S]*?\\n  \\}"))
   assert.ok(match, name + " is missing from RadioAtlas.qml")
@@ -14,234 +13,356 @@ const functions = names.map(name => {
 const model = vm.createContext({})
 vm.runInContext(fs.readFileSync(new URL("../RadioModel.js", import.meta.url), "utf8"), model)
 
-const TOGGLE = "7974783a746f67676c65"
-const playlist = (id, name, music) => ({
-  uuid: "yp-" + id, name, source: "youtube-playlist", playlistId: id, music })
-const song = (id, name) => ({ uuid: "yt-" + id, name, source: "youtube", videoId: id })
+const videoUuid = id => Buffer.from("yt:" + id, "utf8").toString("hex")
+const song = (id, name, extra = {}) => ({
+  uuid: videoUuid(id),
+  name,
+  source: "youtube",
+  videoId: id,
+  url: "https://www.youtube.com/watch?v=" + id,
+  uploader: "Uploader",
+  duration: 180,
+  ...extra,
+})
+const names_ = rows => Array.from(rows, row => row.name)
 
 function session() {
   const played = []
   const selections = []
-  const processes = { main: [], sort: [] }
+  const commands = []
+  const callbacks = []
+  const stats = { debounceStops: 0, cancelledFetches: 0, focuses: 0 }
+  const process = {
+    value: "", output: "", errorOutput: "", command: [], active: false,
+    get running() { return this.active },
+    set running(value) {
+      this.active = value
+      if (value) commands.push(Array.from(this.command))
+    },
+  }
   const context = vm.createContext({
     RadioModel: model,
-    Qt: { callLater(callback) { callback() } },
-    mode: "youtube", youtubeView: "library", youtubeLibrary: [], youtubeLibraryLoaded: true,
-    youtubeShowAll: false, youtubeSorting: false, youtubeToggleUuid: TOGGLE,
-    youtubeResults: [], youtubeTracks: [], youtubePlaylistId: "", youtubePlaylistName: "",
-    youtubeAutoplayId: "", youtubeRadioSeed: null, youtubeRadioQuery: "", playerError: "",
-    youtubePlaylistOrigin: "library",
-    youtubeError: "", youtubeLoading: false, youtubePendingRequest: null,
-    youtubeSubmittedQuery: "", youtubePath: "/radio-youtube",
-    selectedStation: null, keyboardSelectionVisible: false,
+    mode: "youtube",
+    youtubeResults: [],
+    youtubeLoading: false,
+    youtubeError: "",
+    youtubePendingRequest: null,
+    youtubeSubmittedQuery: "",
+    youtubePath: "/radio-youtube",
+    selectedStation: null,
+    selectedIndex: -1,
+    keyboardSelectionVisible: false,
     searchField: { text: "" },
-    keyCatcher: { forceActiveFocus() {} },
-    youtubeProcess: {
-      kind: "", value: "", output: "", errorOutput: "", command: [],
-      get running() { return this.active || false },
-      set running(value) { this.active = value; if (value) processes.main.push(this.command.slice()) },
-    },
-    youtubeSortProcess: {
-      output: "", errorOutput: "", command: [],
-      get running() { return this.active || false },
-      set running(value) { this.active = value; if (value) processes.sort.push(this.command.slice()) },
-    },
-    setSelection(index) {
+    keyCatcher: { forceActiveFocus() { stats.focuses += 1 } },
+    fetchError: "",
+    localError: "",
+    activeCountryCode: "",
+    activeCountryName: "",
+    results: [],
+    favorites: [],
+    recent: [],
+    searchDebounce: { stop() { stats.debounceStops += 1 }, restart() {} },
+    cancelPendingFetch() { stats.cancelledFetches += 1 },
+    Qt: { callLater(callback) { callbacks.push(callback) } },
+    youtubeProcess: process,
+    setSelection(index, fromKeyboard) {
       selections.push(index)
-      context.selectedStation = context.displayStations[index] || null
+      context.keyboardSelectionVisible = fromKeyboard === true
+      var stations = context.displayStations
+      if (!Array.isArray(stations) || stations.length === 0) {
+        context.selectedIndex = -1
+        context.selectedStation = null
+        return
+      }
+      context.selectedIndex = Math.max(0, Math.min(stations.length - 1, index))
+      context.selectedStation = stations[context.selectedIndex]
     },
-    playStation(station, scope, stations) { played.push({ station, scope, stations }) },
-    searchDebounce: { stop() {} },
+    playStation(station, scope, stations) {
+      played.push({ station, scope, stations: Array.from(stations || []) })
+    },
   })
-  vm.runInContext(`
-    Object.defineProperty(globalThis, "youtubeLibraryRows", { get() {
-      return youtubeLibraryDisplay(youtubeLibrary, youtubeShowAll, youtubeSorting, youtubeLibraryLoaded) } })
-    Object.defineProperty(globalThis, "displayStations", { get() {
-      return youtubeView === "playlist" ? youtubeTracks
-        : (youtubeView === "library" ? youtubeLibraryRows : youtubeResults) } })
-    ${functions}`, context)
-  return { context, played, selections, processes }
+  Object.defineProperty(context, "displayStations", {
+    get() {
+      if (context.mode === "youtube") return context.youtubeResults
+      if (context.mode === "favorites") return context.favorites
+      if (context.mode === "recent") return context.recent
+      return context.results
+    },
+  })
+  context.root = context
+  vm.runInContext(functions, context)
+  const finish = (output, { failure = false, stderr = "" } = {}) => {
+    const value = process.value
+    process.active = false
+    context.applyYoutubeRows(value, failure, output, stderr)
+  }
+  context.finish = finish
+  return {
+    context, played, selections, commands, process, callbacks, stats,
+    flush() {
+      while (callbacks.length) callbacks.shift()()
+    },
+    finish,
+  }
 }
 
-const names_ = rows => Array.from(rows, row => row.name)
-
-// The library hides non-music playlists behind one toggle row.
+// Only YouTube video rows are YouTube rows, even in Favorites and Recent.
 {
   const { context } = session()
-  context.youtubeLibrary = [
-    playlist("LM", "Liked Music", true), playlist("A", "Fado", true),
-    playlist("B", "News", false), playlist("C", "Unsorted", null)]
-  assert.deepEqual(names_(context.displayStations),
-    ["Liked Music", "Fado", "Show 2 other playlists (H)"])
-  assert.equal(context.displayStations[2].source, "youtube-toggle")
-  context.youtubeSorting = true
-  assert.equal(context.displayStations[2].name, "Sorting your playlists…")
-  context.youtubeSorting = false
-  context.youtubeShowAll = true
-  assert.deepEqual(names_(context.displayStations),
-    ["Liked Music", "Fado", "News", "Unsorted", "Hide non-music playlists (H)"])
-  context.youtubeLibrary = [playlist("LM", "Liked Music", true), playlist("A", "Fado", true)]
-  context.youtubeShowAll = false
-  assert.deepEqual(names_(context.displayStations), ["Liked Music", "Fado"])
+  assert.equal(context.isYoutubeRow(song("aaaaaaaaaaa", "Song")), true)
+  assert.equal(context.isYoutubeRow({ uuid: videoUuid("aaaaaaaaaaa"), name: "Saved" }), true)
+  assert.equal(context.isYoutubeRow({ uuid: "custom", name: "Marked", source: "youtube" }), true)
+  assert.equal(context.isYoutubeRow({ uuid: "custom", name: "Video", videoId: "aaaaaaaaaaa" }), true)
+  assert.equal(context.isYoutubeRow({ uuid: "radio-station-0001", name: "Radio" }), false)
+  assert.equal(context.isYoutubeRow({
+    uuid: "7974703a4c4d", name: "Old playlist", source: "youtube-playlist",
+  }), false)
+  assert.equal(context.isYoutubeRow(null), false)
+  assert.equal(context.isYoutubeRow({ name: "No uuid" }), false)
 }
 
-// Enter on the toggle row flips it and keeps the selection on the toggle.
+// The YouTube tab shows the search results it already has and takes focus.
 {
-  const { context } = session()
-  context.youtubeLibrary = [playlist("LM", "Liked Music", true), playlist("B", "News", false)]
-  context.setSelection(1)
-  assert.equal(context.selectedStation.uuid, TOGGLE)
-  context.playSelected()
-  assert.equal(context.youtubeShowAll, true)
-  assert.equal(context.selectedStation.uuid, TOGGLE)
-  assert.deepEqual(names_(context.displayStations),
-    ["Liked Music", "News", "Hide non-music playlists (H)"])
+  const { context, stats } = session()
+  const first = song("aaaaaaaaaaa", "First")
+  const second = song("bbbbbbbbbbb", "Second")
+  context.youtubeResults = [first, second]
+  context.setSelection(1, true)
+  context.mode = "world"
+  context.searchField.text = "old query"
+  context.fetchError = "fetch failed"
+  context.localError = "local failed"
+  context.activeCountryCode = "US"
+  context.activeCountryName = "United States"
+  context.youtubeError = "old error"
+  context.showYoutube()
+  assert.equal(context.mode, "youtube")
+  assert.equal(context.searchField.text, "")
+  assert.equal(context.fetchError, "")
+  assert.equal(context.localError, "")
+  assert.equal(context.activeCountryCode, "")
+  assert.equal(context.activeCountryName, "")
+  assert.equal(context.youtubeError, "")
+  assert.equal(context.selectedStation.uuid, second.uuid)
+  assert.equal(context.selectedIndex, 1)
+  assert.equal(context.keyboardSelectionVisible, true)
+  assert.equal(stats.debounceStops, 1)
+  assert.equal(stats.cancelledFetches, 1)
+  assert.equal(stats.focuses, 1)
+
+  context.selectedStation = { uuid: "missing", name: "Missing" }
+  context.showYoutube()
+  assert.equal(context.selectedStation.uuid, first.uuid)
+  assert.equal(context.selectedIndex, 0)
 }
 
-// Enter on a playlist opens it and plays it from its first track once loaded.
+// Submitting a query clears the old list and asks for one anonymous search.
 {
-  const { context, played, processes } = session()
-  context.youtubeLibrary = [playlist("LM", "Liked Music", true), playlist("PLfado", "Fado", true)]
-  context.setSelection(1)
-  context.playSelected()
-  assert.equal(context.youtubeView, "playlist")
-  assert.equal(context.youtubeAutoplayId, "PLfado")
-  assert.equal(context.youtubePlaylistOrigin, "library")
-  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "playlist", "PLfado"])
-  assert.equal(played.length, 0)
-  const tracks = [song("aaaaaaaaaaa", "One"), song("bbbbbbbbbbb", "Two"), song("ccccccccccc", "Three")]
-  context.applyYoutubeRows("playlist", "PLfado", false, JSON.stringify(tracks), "")
-  assert.equal(played.length, 1)
-  assert.equal(played[0].station.name, "One")
-  assert.equal(played[0].scope, "results")
-  assert.deepEqual(names_(played[0].stations), ["One", "Two", "Three"])
-  assert.equal(context.youtubeAutoplayId, "")
-  // Picking a later track plays from there with the rest of the playlist queued.
-  context.setSelection(2)
-  context.playSelected()
-  assert.equal(played.length, 2)
-  assert.equal(played[1].station.name, "Three")
-  assert.deepEqual(names_(played[1].stations), ["One", "Two", "Three"])
+  const { context, commands, process } = session()
+  const first = song("aaaaaaaaaaa", "First")
+  context.youtubeResults = [first]
+  context.setSelection(0)
+  context.youtubeSubmittedQuery = "old"
+  context.youtubeError = "old error"
+  context.youtubeLoading = true
+
+  context.startYoutubeSearch("   ")
+  assert.equal(context.youtubeSubmittedQuery, "")
+  assert.equal(context.youtubeError, "")
+  assert.equal(context.youtubeLoading, false)
+  assert.deepEqual(Array.from(context.youtubeResults), [])
+  assert.equal(context.selectedStation, null)
+  assert.equal(commands.length, 0)
+
+  context.startYoutubeSearch("  fado & co  ")
+  assert.equal(context.searchField.text, "fado & co")
+  assert.equal(context.youtubeSubmittedQuery, "fado & co")
+  assert.equal(context.youtubeError, "")
+  assert.equal(context.youtubeLoading, true)
+  assert.deepEqual(Array.from(context.youtubeResults), [])
+  assert.equal(context.selectedStation, null)
+  assert.equal(process.value, "fado & co")
+  assert.deepEqual(commands.at(-1), ["/radio-youtube", "search", "fado & co"])
 }
 
-// A failed playlist load never autoplays later; a stale response is ignored.
+// Results replace the list while preserving a selected track, then play directly.
 {
   const { context, played } = session()
-  context.youtubeLibrary = [playlist("PLfado", "Fado", true)]
-  context.setSelection(0)
-  context.playSelected()
-  context.applyYoutubeRows("playlist", "PLfado", true, "", "radio-youtube: nope")
-  assert.equal(context.youtubeAutoplayId, "")
-  context.applyYoutubeRows("playlist", "PLfado", false,
-    JSON.stringify([song("aaaaaaaaaaa", "One")]), "")
-  assert.equal(played.length, 0)
-}
+  const one = song("aaaaaaaaaaa", "One")
+  const two = song("bbbbbbbbbbb", "Two")
+  context.startYoutubeSearch("fado")
+  context.finish(JSON.stringify([one, two]))
+  assert.equal(context.youtubeLoading, false)
+  assert.deepEqual(names_(context.youtubeResults), ["One", "Two"])
+  assert.equal(context.selectedStation.uuid, one.uuid)
+  assert.equal(context.selectedIndex, 0)
 
-// A song from search starts its mix; a failed mix falls back to the visible results.
-{
-  const { context, played, processes } = session()
-  const results = [playlist("PLx", "Mix album", true), song("aaaaaaaaaaa", "Fado"), song("bbbbbbbbbbb", "Other")]
-  context.youtubeView = "search"
-  context.youtubeResults = results
-  context.setSelection(1)
+  context.setSelection(1, true)
+  context.finish(JSON.stringify([two, one]))
+  assert.equal(context.selectedStation.uuid, two.uuid)
+  assert.equal(context.selectedIndex, 0)
+  assert.equal(context.keyboardSelectionVisible, true)
+
   context.playSelected()
-  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "radio", "aaaaaaaaaaa"])
-  assert.equal(played.length, 0)
-  const mix = [song("aaaaaaaaaaa", "Fado"), song("ddddddddddd", "Next"), song("eeeeeeeeeee", "After")]
-  context.applyYoutubeRows("radio", "aaaaaaaaaaa", false, JSON.stringify(mix), "")
   assert.equal(played.length, 1)
-  assert.equal(played[0].station.name, "Fado")
-  assert.deepEqual(names_(played[0].stations), ["Fado", "Next", "After"])
-  assert.equal(context.youtubeRadioSeed, null)
-
-  context.youtubeProcess.active = false
-  context.setSelection(2)
-  context.playSelected()
-  context.applyYoutubeRows("radio", "bbbbbbbbbbb", true, "", "radio-youtube: no mix")
-  assert.equal(played.length, 2)
-  assert.equal(played[1].station.name, "Other")
-  assert.deepEqual(names_(played[1].stations), names_(results))
+  assert.equal(played[0].station.uuid, two.uuid)
+  assert.equal(played[0].scope, "results")
+  assert.deepEqual(names_(played[0].stations), ["Two", "One"])
 }
 
-// Escape from a playlist returns to the search it came from, or else the library.
+// Favorites and Recent keep their own queue scopes for mixed radio/YouTube rows.
+{
+  const { context, played } = session()
+  const track = song("aaaaaaaaaaa", "Saved track")
+  for (const [mode, scope] of [
+    ["youtube", "results"], ["favorites", "favorites"], ["recent", "recent"],
+    ["world", "world"], ["country", "results"], ["search", "results"],
+  ]) {
+    context.mode = mode
+    assert.equal(context.playlistScope(), scope)
+  }
+  context.mode = "favorites"
+  context.favorites = [track]
+  context.setSelection(0, true)
+  context.playSelected()
+  assert.equal(played.at(-1).station.uuid, track.uuid)
+  assert.equal(played.at(-1).scope, "favorites")
+}
+
+// A newer query queues behind the running search; stale rows never replace it.
+{
+  const { context, commands, process, flush } = session()
+  const first = song("aaaaaaaaaaa", "First query")
+  const third = song("ccccccccccc", "Third query")
+  context.startYoutubeSearch("first")
+  assert.equal(commands.length, 1)
+  context.startYoutubeSearch("second")
+  assert.equal(context.youtubePendingRequest, "second")
+  assert.equal(context.youtubeLoading, true)
+  assert.equal(commands.length, 1)
+  context.startYoutubeSearch("third")
+  assert.equal(context.youtubePendingRequest, "third")
+
+  context.finish(JSON.stringify([first]))
+  assert.deepEqual(Array.from(context.youtubeResults), [],
+    "A stale response must not fill the list under a newer query")
+  assert.equal(context.youtubeError, "")
+  assert.equal(context.youtubeLoading, true)
+  assert.equal(commands.length, 1)
+  flush()
+  assert.equal(commands.length, 2)
+  assert.deepEqual(commands.at(-1), ["/radio-youtube", "search", "third"])
+  assert.equal(process.value, "third")
+
+  context.finish(JSON.stringify([third]))
+  assert.deepEqual(names_(context.youtubeResults), ["Third query"])
+  assert.equal(context.youtubeLoading, false)
+  assert.equal(context.youtubePendingRequest, null)
+}
+
+// Re-submitting the running query cancels a superseded request behind it.
+{
+  const { context, commands, flush } = session()
+  const first = song("aaaaaaaaaaa", "First query")
+  context.startYoutubeSearch("first")
+  context.startYoutubeSearch("second")
+  context.startYoutubeSearch("first")
+  assert.equal(context.youtubePendingRequest, null)
+  context.finish(JSON.stringify([first]))
+  assert.deepEqual(names_(context.youtubeResults), ["First query"])
+  assert.equal(context.youtubeLoading, false)
+  flush()
+  assert.equal(commands.length, 1)
+}
+
+// Stale failures stay silent while the queued query still runs.
+{
+  const { context, commands, flush } = session()
+  const second = song("bbbbbbbbbbb", "Second")
+  context.startYoutubeSearch("first")
+  context.startYoutubeSearch("second")
+  context.finish("", { failure: true, stderr: "radio-youtube: stale failure" })
+  assert.equal(context.youtubeError, "")
+  assert.equal(context.youtubeLoading, true)
+  flush()
+  assert.equal(commands.length, 2)
+  assert.equal(commands.at(-1)[2], "second")
+  context.finish(JSON.stringify([second]))
+  assert.deepEqual(names_(context.youtubeResults), ["Second"])
+  assert.equal(context.youtubeLoading, false)
+}
+
+// Failures report only the final diagnostic line, bounded and cleaned.
 {
   const { context } = session()
-  const results = [playlist("PLx", "Album", true), song("aaaaaaaaaaa", "Fado")]
-  context.youtubeView = "search"
-  context.youtubeResults = results
-  context.setSelection(0)
-  context.playSelected()
-  assert.equal(context.youtubePlaylistOrigin, "search")
-  context.leaveYoutubePlaylist()
-  assert.equal(context.youtubeView, "search")
-  assert.deepEqual(names_(context.displayStations), ["Album", "Fado"])
-  context.youtubePlaylistOrigin = "library"
-  context.youtubeView = "playlist"
-  context.leaveYoutubePlaylist()
-  assert.equal(context.youtubeView, "library")
+  context.startYoutubeSearch("fado")
+  context.finish("", {
+    failure: true,
+    stderr: "WARNING: ignored\nradio-youtube: Sign in to confirm\u0000 you're not a bot\n",
+  })
+  assert.equal(context.youtubeError, "Sign in to confirm you're not a bot")
+  assert.equal(context.youtubeLoading, false)
+  assert.deepEqual(Array.from(context.youtubeResults), [])
+
+  context.startYoutubeSearch("fado")
+  context.finish("", { failure: true, stderr: "radio-youtube: nope" })
+  assert.equal(context.youtubeError, "nope")
+
+  context.startYoutubeSearch("fado")
+  context.finish("", { failure: true, stderr: " \n\t " })
+  assert.equal(context.youtubeError, "YouTube is unavailable. Try again shortly.")
+
+  context.startYoutubeSearch("fado")
+  context.finish("not json")
+  assert.equal(context.youtubeError, "YouTube is unavailable. Try again shortly.")
+  assert.equal(context.youtubeLoading, false)
 }
 
-// Sorting asks only about unsorted playlists and merges the verdicts.
+// Malformed rows are dropped and the list remains bounded.
 {
-  const { context, processes } = session()
-  context.youtubeLibrary = [
-    playlist("LM", "Liked Music", true), playlist("A", "Fado", true),
-    playlist("PLnews00000", "News", null), playlist("PLfado00000", "Old fado", null)]
-  context.startYoutubeSort()
-  assert.equal(context.youtubeSorting, true)
-  assert.deepEqual(Array.from(processes.sort.at(-1)), ["/radio-youtube", "classify", "PLnews00000,PLfado00000"])
-  context.youtubeSortProcess.active = false
-  context.applyYoutubeSort(false, JSON.stringify([
-    { playlistId: "PLnews00000", music: false }, { playlistId: "PLfado00000", music: true }]))
-  assert.equal(context.youtubeSorting, false)
-  assert.deepEqual(names_(context.displayStations),
-    ["Liked Music", "Fado", "Old fado", "Show 1 other playlist (H)"])
-  // A failed run leaves everything as it was.
-  context.youtubeLibrary = [playlist("PLnews00000", "News", null)]
-  context.applyYoutubeSort(true, "")
-  assert.equal(context.youtubeLibrary[0].music, null)
-  assert.equal(context.youtubeSorting, false)
+  const { context } = session()
+  const valid = song("aaaaaaaaaaa", "Valid")
+  context.startYoutubeSearch("fado")
+  const rows = [
+    null,
+    "not a row",
+    { name: "Missing uuid" },
+    { uuid: 42, name: "Number uuid" },
+    { uuid: "x" },
+    { uuid: "u".repeat(161), name: "Long uuid" },
+    { uuid: "fine", name: "n".repeat(161) },
+    valid,
+  ]
+  context.finish(JSON.stringify(rows))
+  assert.deepEqual(Array.from(context.youtubeResults, row => [row.uuid, row.name]),
+    [[valid.uuid, valid.name]])
+
+  const many = Array.from({ length: 510 }, (_, index) => ({
+    uuid: "row-" + index, name: "Row " + index, source: "youtube",
+  }))
+  context.startYoutubeSearch("many")
+  context.finish(JSON.stringify(many))
+  assert.equal(context.youtubeResults.length, 500)
+  assert.equal(context.youtubeResults[0].uuid, "row-0")
+  assert.equal(context.youtubeResults[499].uuid, "row-499")
 }
 
-// "Radio from this song" works on a track inside a playlist and replaces its queue.
+// A background search fills the YouTube results without changing another view.
 {
-  const { context, played, processes } = session()
-  const tracks = [song("aaaaaaaaaaa", "One"), song("bbbbbbbbbbb", "Two")]
-  context.youtubeView = "playlist"
-  context.youtubeTracks = tracks
-  context.setSelection(1)
-  context.startYoutubeRadio(context.selectedStation)
-  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "radio", "bbbbbbbbbbb"])
-  context.applyYoutubeRows("radio", "bbbbbbbbbbb", false, JSON.stringify([
-    song("bbbbbbbbbbb", "Two"), song("ccccccccccc", "Similar")]), "")
-  assert.equal(played.length, 1)
-  assert.deepEqual(names_(played[0].stations), ["Two", "Similar"])
-}
-
-// "Radio from this search" plays the returned stream; a stale or failed one does not.
-{
-  const { context, played, processes } = session()
-  context.startYoutubeSearchRadio("  fado  ")
-  assert.deepEqual(Array.from(processes.main.at(-1)), ["/radio-youtube", "searchradio", "fado"])
-  assert.equal(context.youtubeRadioQuery, "fado")
-  context.applyYoutubeRows("searchradio", "other", false,
-    JSON.stringify([song("aaaaaaaaaaa", "Stale")]), "")
-  assert.equal(played.length, 0)
-  context.youtubeProcess.active = false
-  context.applyYoutubeRows("searchradio", "fado", false, JSON.stringify([
-    song("aaaaaaaaaaa", "One"), song("bbbbbbbbbbb", "Two")]), "")
-  assert.equal(played.length, 1)
-  assert.deepEqual(names_(played[0].stations), ["One", "Two"])
-  assert.equal(context.youtubeRadioQuery, "")
-
-  context.youtubeProcess.active = false
-  context.startYoutubeSearchRadio("zzzz")
-  context.applyYoutubeRows("searchradio", "zzzz", true, "", "radio-youtube: No songs match that search.")
-  assert.equal(played.length, 1)
-  assert.equal(context.youtubeRadioQuery, "")
-  assert.equal(context.playerError, "Could not start radio for that search")
-  context.startYoutubeSearchRadio("   ")
-  assert.equal(context.youtubeRadioQuery, "")
+  const { context } = session()
+  const radio = { uuid: "radio-station-0001", name: "Radio" }
+  const track = song("aaaaaaaaaaa", "Track")
+  context.mode = "world"
+  context.results = [radio]
+  context.setSelection(0, true)
+  context.youtubeSubmittedQuery = "fado"
+  context.startYoutube("fado")
+  context.finish(JSON.stringify([track]))
+  assert.deepEqual(Array.from(context.youtubeResults, row => row.uuid), [track.uuid])
+  assert.equal(context.selectedStation.uuid, radio.uuid)
+  assert.equal(context.selectedIndex, 0)
+  assert.equal(context.youtubeLoading, false)
+  assert.equal(context.youtubeError, "")
 }
 
 console.log("YouTube flow tests passed")

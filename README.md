@@ -4,13 +4,13 @@
 See [DHH’s announcement on X](https://x.com/dhh/status/2093443941236388051).
 It’s also featured on the [official Omarchy website](https://omarchy.org/).
 
-Explore live radio on a rotatable globe from the Omarchy bar, and play YouTube
-Music from the same window. Click a station signal to play it, or click a
-country to browse its stations. Switch to the YouTube tab to search, or to
-browse the playlists and liked music from the YouTube account signed in to your
-browser. Playback runs in `mpv`—through `yt-dlp` for YouTube—with a dedicated
-MPRIS bridge so `omarchy.media` provides the usual play, pause, previous, and
-next controls.
+Explore live radio on a rotatable globe from the Omarchy bar, and search YouTube
+from the same window. Click a station signal to play it, or click a country to
+browse its stations. Switch to the YouTube tab to search YouTube anonymously for
+mixes and tracks. Playback runs in `mpv`—through `yt-dlp` for YouTube—with a
+dedicated MPRIS bridge so `omarchy.media` provides the usual play, pause,
+previous, and next controls. Radio stations and YouTube tracks can be favorited
+and appear together in Favorites and Recent.
 
 [View Radio Atlas on the Omarchy Plugin Marketplace](https://omarchyplugins.com/plugin.html?id=akshar.radio-atlas)
 
@@ -18,15 +18,15 @@ next controls.
 
 ## Features
 
-- Theme-aware YouTube tab: search YouTube Music playlists, albums, and songs, or browse your signed-in account's music playlists and Liked Music; choosing a playlist or song plays on continuously
-- YouTube results and playlists replace the globe with a large thumbnail and track details while you browse
-- One queue per source; switching between radio and YouTube restarts playback cleanly
+- Theme-aware YouTube tab: one anonymous `yt-dlp` search lists results longest-duration first so mixes and compilations lead; choosing a track plays it with the visible results
+- YouTube results replace the globe with a large thumbnail and track details while you browse
+- Favorites and Recent support both radio stations and YouTube tracks, including mixed queues; switching between pure-radio and YouTube/mixed queues restarts playback cleanly
 - Kinetic drag rotation that highlights a nearby station when it settles, plus deep wheel and button zoom on a theme-aware globe
 - A fast cached world view that progressively adds thousands of stations and keeps the session catalog when closed
 - Country stations stay on the session globe and take priority over background signals
 - Country-level map estimates when a station has no published coordinates
 - Automatic country focus for the station that is actually playing
-- Current station identity, track metadata, and one-click favoriting in the player
+- Current station or track identity, metadata, and one-click favoriting in the player
 - Cached station logos in the player and desktop media controls, plus click-to-copy track text
 - Instant cached results while full-directory search and country browsing refresh from Radio Browser
 - Random tuning that avoids recent stations, plus favorites and listening history
@@ -48,10 +48,8 @@ omarchy plugin add https://github.com/AksharP5/omarchy-radio-atlas.git --enable
 Radio Atlas uses `bubblewrap`, `curl`, `iproute2`, `jq`, `mpv`, `python`,
 `python-dbus`, `python-gobject`, `socat`, `coreutils`, and `util-linux`. These
 packages ship with Omarchy, including `python-dbus` through `uwsm`. YouTube
-Music also needs `yt-dlp` and a browser where you are signed in to YouTube.
-Chrome and Chromium profiles are unlocked through the system keyring, so the
-`secretstorage` Python package is needed for those browsers; Firefox needs
-nothing extra.
+search and playback also need `yt-dlp`. No browser sign-in or cookie setup is
+used.
 Radio Atlas provides its own MPRIS controls and disables automatic mpv script
 loading for this player instance.
 Search pasting uses `wl-paste` from `wl-clipboard`. Track copying uses the shell's
@@ -79,18 +77,13 @@ Favorites, listening history, volume, and the selected audio output remain in
 | Globe + / − buttons | Zoom |
 | Click signal | Play station |
 | Click country | Browse country |
-| YouTube tab | Browse your music playlists, or search YouTube Music |
-| Enter on a YouTube playlist or album | Play it and show its tracks; Escape goes back |
-| Enter on a song in YouTube search | Play it, then its YouTube Music mix |
-| H (YouTube library) | Show or hide non-music playlists |
-| S (YouTube song) | Radio from the selected song |
-| Shift+Enter (search box) | Radio from the search |
+| YouTube tab | Search YouTube |
 | `/` | Focus search |
-| Up / Down | Move through stations |
-| Enter | Play selected station |
+| Up / Down | Move through stations and tracks |
+| Enter | Play selected station or track |
 | Space | Play or pause |
 | `R` | Tune a random station |
-| `F` | Favorite selected station |
+| `F` | Favorite selected station or track |
 | `+` / `-` | Raise or lower radio volume |
 | `M` | Mute or unmute |
 | Speaker icon | Choose the audio output |
@@ -138,9 +131,10 @@ start playback again.
 For M3U and PLS station playlists, Radio Atlas plays the first stream and keeps
 Next/Previous moving between stations. Empty playlists show a playback failure
 without switching stations.
-The audio player has a hard 1 GiB address-space limit, including remote playlist
-parsing, and cannot produce core dumps. If it exhausts that limit, playback
-stops; select a station to start it again.
+Pure-radio players have a hard 1 GiB address-space limit, including remote
+playlist parsing, and cannot produce core dumps. Queues containing any YouTube
+track use a 4 GiB limit so yt-dlp's JavaScript runtime has room. If the player
+exhausts its limit, playback stops; select a station or track to start it again.
 Loading the updated plugin stops any older player that lacks these limits,
 including its media-control bridge. Select a station to resume with the limits.
 
@@ -166,70 +160,39 @@ Theme colors update the globe immediately. Background station expansion stops
 after three consecutive attempts add no stations, including failed requests;
 reopening Radio Atlas allows expansion to try again.
 
-## YouTube Music
+## YouTube
 
 The YouTube tab keeps the same window, search field, and player, but replaces
-the globe with a large thumbnail and track details. It is built for choosing
-something and letting it play:
+the globe with a large thumbnail and track details. It uses one anonymous
+`yt-dlp` search (`ytsearch20:`) per query:
 
-- **Enter on a playlist or album plays it** from the first track and keeps going
-  through every track. Its track list stays on screen, so you can pick a later
-  track to jump ahead; the rest of the playlist continues from there. Escape
-  returns to where you came from (the search results or the library).
-- **Enter on a single song from search plays it, then its YouTube Music mix**
-  (related songs), so it does not stop after one track. If the mix cannot be
-  loaded, the song plays with the visible results instead.
-- **`S` starts a radio from the selected song**, in a playlist, Liked Music, or
-  search results: that song, then its mix (about 40 to 50 tracks). It replaces
-  the current queue.
-- **Shift+Enter in the search box starts a radio from the search**: the search's
-  top songs followed by the mixes of its top three songs, interleaved so one
-  song whose mix wanders off-topic cannot take over (up to 60 tracks, about six
-  seconds to start).
-- **Search** (type, then Enter) lists playlists and albums first, then songs, all
-  from YouTube Music. Searches can take around ten seconds because each
-  playlist or album has to be looked up. Single-track albums are skipped, and
-  song rows carry no duration or uploader.
-- **The library** starts with Liked Music, then your playlists that are music.
-  `yt-dlp` cannot read the YouTube Music library itself, so Radio Atlas looks at
-  the first video of each playlist in your Google account and checks whether
-  YouTube files it under Music. Other playlists (podcasts, shows, tutorials) stay
-  hidden behind a "Show N other playlists" row, or press `H`. The verdicts are
-  cached in `~/.local/share/radio-atlas/youtube-classes.json` for 30 days, so
-  the first load sorts your playlists once (about half a minute for 20) and
-  later loads are instant. Sorting is a heuristic, so a mixed playlist can land
-  on either side; "Liked videos" and "Watch later" are always hidden.
-
-Opening a playlist lists up to 300 tracks.
-
-Searches run anonymously. Mixes use your signed-in browser when one is available,
-because YouTube serves them unreliably to anonymous requests. Library
-and playlist requests use cookies from the first browser profile that is signed in
-to YouTube. Radio Atlas tries Chrome, Chromium, Brave, Vivaldi, Edge, and
-Firefox profiles, remembers the one that worked in `state.json`, and prefers it
-on later requests. Chrome and Chromium profiles require their login keyring to
-be unlocked, normally by being signed in to the desktop session, and yt-dlp
-needs the Python `secretstorage` module to read it (Arch:
-`sudo pacman -S python-secretstorage`).
+- **Search** (type, then Enter) asks YouTube for up to 20 results with no browser
+  cookies or account data, then lists them longest duration first so mixes and
+  compilations appear above single tracks. Equal durations keep YouTube's order.
+- **Enter on a track plays it** directly with the visible results as the queue.
+  Finished tracks advance to the next track; unplayable tracks are skipped a few
+  times in a row before stopping with an error rather than spinning.
+- **`F` favorites the selected or playing track.** Favorites and Recent store
+  radio stations and YouTube tracks side by side, and opening a mixed queue plays
+  radio and YouTube rows in order.
+- Escape clears the search on the first press and closes the panel on the next.
 
 YouTube playback stays inside the sandboxed mpv session, with mpv's `yt-dlp`
-integration set to `bestaudio`. Radio queues keep `--ytdl=no`. Switching between
-a radio station and a YouTube track stops the old player session once and starts
-the new one, so the two kinds of queue are never mixed. Favorites and history
-remain radio-only, so they cannot start a mixed queue.
+integration set to `bestaudio`. A queue containing any YouTube row starts the
+player with room for yt-dlp's JavaScript runtime and marks only YouTube entries
+for `yt-dlp`; radio rows in a mixed queue never invoke `yt-dlp`, even when their
+stream fails. Pure radio queues start with `--ytdl=no`. Switching between a
+pure-radio player and a YouTube or mixed queue stops the old player session once
+and starts the new one with the right address-space limit.
 
-Library and playlist listings use your browser's sign-in, but playback does not
-(the sandboxed mpv session never sees browser cookies). Private, deleted, and
-unavailable tracks are therefore hidden from listings rather than offered and
-then failing. Your YouTube library is kept in memory while the panel stays
-loaded and is not fetched again on each opening; search results are fetched per
-query. Playing a YouTube track writes the current queue to the same runtime
-snapshots radio uses (`play-selection.json`, `playlist.json`, `playlist.m3u`);
-nothing else about your YouTube account is stored.
+Search listings hide private, deleted, and unavailable titles rather than
+offering tracks that cannot play. YouTube tracks use the same runtime snapshots
+radio uses (`play-selection.json`, `playlist.json`, `playlist.m3u`). Nothing
+about a YouTube account is stored.
 
 ## Audio outputs and AirPlay
 
-The speaker button next to the volume slider chooses where radio plays. It lists
+The speaker button next to the volume slider chooses where audio plays. It lists
 every PipeWire output device through `pactl`, which ships with Omarchy's
 PipeWire setup. "System default" follows the desktop's current output, the
 choice is saved alongside the volume in `~/.local/share/radio-atlas/state.json`,
@@ -302,12 +265,12 @@ size- and record-limited before they reach the shell. Radio Atlas still connects
 directly to third-party stations; HTTP streams are unencrypted. Only play
 stations you trust.
 
-YouTube search and library requests go to YouTube through `yt-dlp`. For the
-library, the cookies of the browser profile that works are handed to `yt-dlp`
-on your machine; Radio Atlas saves only the profile name, never the cookies.
-Search works without cookies. YouTube thumbnails come from `i.ytimg.com` and
-are shown in the panel and, through the same bounded artwork downloader as
-station logos, in desktop media controls.
+YouTube search and playback requests go to YouTube through `yt-dlp`
+anonymously. Radio Atlas does not read browser cookies or store account data.
+YouTube track metadata saved in Favorites or Recent stays in
+`~/.local/share/radio-atlas/state.json`. YouTube thumbnails come from
+`i.ytimg.com` and are shown in the panel and, through the same bounded artwork
+downloader as station logos, in desktop media controls.
 
 Map geometry comes from public-domain Natural Earth data.
 
@@ -375,15 +338,10 @@ chosen station. Successful background history updates preserve failed Favorite
 warnings, and loading saved stations preserves failed update warnings.
 
 If YouTube search fails, check that `yt-dlp` is installed and on the shell's
-`PATH`. If the library asks for a signed-in browser, open
-`https://music.youtube.com` in Chrome, Chromium, or Firefox, sign in, and unlock
-the login keyring. Chrome and Chromium cookie decryption needs the
-`secretstorage` Python package; Firefox does not. The working profile is
-remembered in `state.json` as `youtubeBrowser`. To make Radio Atlas try again
-from scratch, stop the player, remove that field, and open the YouTube tab.
-Library requests can take longer than radio requests; the helper gives up on a
-single `yt-dlp` call after 45 seconds and the panel allows 4 minutes for all
-browser attempts.
+`PATH`. The helper gives up on a single `yt-dlp` search after 45 seconds and the
+panel allows 60 seconds for the search process. Search runs anonymously, so no
+browser sign-in or cookie configuration is involved; any older `youtubeBrowser`
+field in `state.json` is ignored.
 
 <a href="https://www.greptile.com/?utm_source=oss_badge&amp;utm_medium=readme&amp;utm_campaign=greptile_for_open_source">
   <img src="https://www.greptile.com/badge.svg" alt="Greptile: The War on Bugs" width="100%">

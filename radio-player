@@ -477,10 +477,10 @@ valid_runtime_array() {
       "$path" >/dev/null 2>&1
 }
 
-# A queue is either Radio Browser streams or YouTube videos. mpv's yt-dlp
-# bridge is enabled only for the latter so radio startup stays untouched.
+# A queue with any YouTube video needs yt-dlp and the larger address-space limit,
+# even when it also contains radio streams. Pure radio queues keep the smaller limit.
 queue_source() {
-  jq -r 'if length > 0 and all(.[]; (.source // "") == "youtube")
+  jq -r 'if length > 0 and any(.[]; (.source // "") == "youtube")
     then "youtube" else "radio" end' "$1" 2>/dev/null || printf 'radio\n'
 }
 
@@ -561,7 +561,8 @@ play_station() {
     printf '#EXTM3U\n'
     jq -r '
       .[]
-      | "#EXTINF:-1," + (.name | gsub("[\\r\\n]"; " ")), .url
+      | "#EXTINF:-1," + (.name | gsub("[\\r\\n]"; " ")),
+        (if (.source // "") == "youtube" then "ytdl://" + .url else .url end)
     ' "$temporary_queue"
   } > "$temporary_playlist"
   rm -f "$source_file"
@@ -650,8 +651,13 @@ play_station() {
       --really-quiet
     )
     if [[ $desired_source == youtube ]]; then
+      # YouTube entries are marked with ytdl:// in the playlist, so yt-dlp runs
+      # only for them. Radio entries in a mixed queue never reach yt-dlp, even
+      # when their direct stream fails and mpv asks yt-dlp about the failure.
       player_arguments+=(--ytdl --ytdl-format=bestaudio/best)
+      player_arguments+=('--script-opts=ytdl_hook-include=^$,ytdl_hook-exclude=.')
     else
+      # Pure radio queues never load yt-dlp support at all.
       player_arguments+=(--ytdl=no)
     fi
     local selected_output

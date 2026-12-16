@@ -710,29 +710,15 @@ function youtubeVideoId(uuid) {
   return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : ""
 }
 
-function isYoutubePlaylistUuid(uuid) {
-  return /^7974703a[0-9a-f]{4,128}$/.test(String(uuid || ""))
-}
-
 function youtubeDetails(station) {
   if (!station) return ""
-  if (station.source === "youtube-playlist") {
-    var count = Number(station.itemCount)
-    return joinParts([station.uploader,
-      isFinite(count) && count > 0 ? count + " tracks" : "Playlist"])
-  }
   return joinParts([station.uploader, formatDuration(station.duration)])
 }
 
 function youtubeDescription(station) {
   if (!station) return ""
-  if (station.source === "youtube-playlist") {
-    var count = Number(station.itemCount)
-    return joinParts(["Playlist", station.uploader,
-      isFinite(count) && count > 0 ? count + " tracks" : ""])
-  }
   return joinParts([station.uploader, formatDuration(station.duration),
-    station.source === "youtube" ? "YouTube Music" : ""])
+    station.source === "youtube" ? "YouTube" : ""])
 }
 
 function stationDetails(station, tagLimit) {

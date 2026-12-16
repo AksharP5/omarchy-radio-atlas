@@ -721,9 +721,66 @@ exec "$RADIO_ATLAS_TEST_REAL_STATE" "$@"
         self.assertEqual(play(youtube), ["4294967296", "4294967296"])
         # Replaying a YouTube queue keeps the same, correctly sized player.
         self.assertEqual(play(youtube), ["4294967296", "4294967296"])
-        # Radio never gets the larger allowance, and switching restarts the player.
+        # Radio alone never gets the larger allowance, and switching restarts the player.
         radio = [dict(uuid="radio-station-0001", name="Radio", url=live)]
         self.assertEqual(play(radio), ["1073741824", "1073741824"])
+        # A mixed queue needs room for the JavaScript runtime even when radio is first.
+        mixed = [radio[0], youtube[0]]
+        self.assertEqual(play(mixed), ["4294967296", "4294967296"])
+
+    def test_mixed_queue_only_uses_ytdlp_for_youtube_entries(self):
+        player, environment = self.prepare_cli()
+        root = Path(self.directory.name)
+        binary = root / "ytdlp-bin"
+        binary.mkdir()
+        calls = root / "ytdlp-calls.log"
+        live = f"http://127.0.0.1:{self.server.server_port}/live"
+        broken = f"http://127.0.0.1:{self.server.server_port}/broken"
+        youtube_url = "https://www.youtube.com/watch?v=Yf_O2NH3Q_c"
+        fake = binary / "yt-dlp"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, pathlib, sys\n"
+            "target = sys.argv[-1]\n"
+            "with open(os.environ['RADIO_ATLAS_TEST_YTDLP_LOG'], 'a') as log:\n"
+            "    log.write(target + '\\n')\n"
+            "if 'youtube.com' in target:\n"
+            "    print(json.dumps({'url': os.environ['RADIO_ATLAS_TEST_MEDIA'],"
+            " 'title': 'Resolved YouTube'}))\n"
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n")
+        fake.chmod(0o700)
+        environment = dict(environment, PATH=f"{binary}:{environment['PATH']}",
+                           RADIO_ATLAS_TEST_YTDLP_LOG=str(calls),
+                           RADIO_ATLAS_TEST_MEDIA=live)
+        rows = [
+            dict(uuid="radio-live", name="Live radio", url=live),
+            dict(uuid="radio-broken", name="Broken radio", url=broken),
+            dict(uuid="79743a" + "a" * 22, name="YouTube song",
+                 url=youtube_url, source="youtube"),
+        ]
+        (self.runtime / "play-selection.json").write_text(json.dumps(rows))
+        result = subprocess.run([str(player), "play", rows[0]["uuid"], "selection"],
+                                env=environment, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.log = (self.runtime / "mpv.log").open()
+        self.addCleanup(self.log.close)
+        self.wait_status(lambda s: s.get("loaded") and s["station"]["uuid"] == "radio-live")
+        self.assertFalse(calls.exists(), "A radio entry must not invoke yt-dlp")
+
+        # Even a failing radio entry in a mixed queue must not fall back to yt-dlp.
+        self.native_commands(["playlist-play-index", "1"])
+        state = self.wait_status(lambda s: s.get("error") == "Station could not be played"
+                                 and s["station"]["uuid"] == "radio-broken")
+        self.assertFalse(calls.exists(),
+                         "A failed radio entry must not fall back to yt-dlp")
+
+        self.action("next")
+        state = self.wait_status(lambda s: s.get("loaded") and s["station"]["uuid"] == rows[2]["uuid"])
+        self.assertEqual(state["error"], "")
+        self.assertEqual(calls.read_text().splitlines(), [youtube_url],
+                         "Only the YouTube entry may invoke yt-dlp")
+        self.assertIn("/live", self.requests)
 
     def test_remote_playlist_allocation_is_confined_to_the_player(self):
         player, environment = self.prepare_cli()

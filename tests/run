@@ -269,38 +269,49 @@ rg -Fq 'bwrap --unshare-net --unshare-pid --die-with-parent' \
 rg -Fq 'readonly property string youtubePath' "$project_dir/RadioAtlas.qml"
 rg -q 'function showYoutube()' "$project_dir/RadioAtlas.qml"
 rg -Fq 'function startYoutube(' "$project_dir/RadioAtlas.qml"
-rg -Fq 'function openYoutubePlaylist(' "$project_dir/RadioAtlas.qml"
-rg -Fq '[youtubePath, kind]' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function setYoutubeResults(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function isYoutubeRow(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function startYoutubeSearch(' "$project_dir/RadioAtlas.qml"
+rg -Fq '[youtubePath, "search", nextValue]' "$project_dir/RadioAtlas.qml"
 rg -Fq 'row.uuid.length <= 160' "$project_dir/RadioAtlas.qml"
 rg -Fq 'id: youtubeTab' "$project_dir/RadioAtlas.qml"
 rg -Fq 'id: youtubePane' "$project_dir/RadioAtlas.qml"
 sed -n '/function toggleFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
-  | rg -Fq 'RadioModel.isYoutubeUuid(uuid)'
+  | assert_no_match 'isYoutubeUuid'
 sed -n '/function randomExclusions/,/^  }/p' "$project_dir/RadioAtlas.qml" \
   | rg -Fq 'RadioModel.isYoutubeUuid(value)'
 sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
-  | rg -Fq 'if (!RadioModel.isYoutubeUuid(nextPlayingUuid)) recordPlayed(nextPlayingUuid)'
+  | rg -Fq 'recordPlayed(nextPlayingUuid)'
+sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | assert_no_match 'isYoutubeUuid'
 assert_no_match 'youtube|YouTube' "$project_dir/radio-fetch"
-rg -Fq 'music.youtube.com/search?q=' "$project_dir/radio-youtube"
-rg -Fq 'VIDEO_PLAYLISTS' "$project_dir/radio-youtube"
-rg -Fq 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
-rg -Fq 'cookies-from-browser' "$project_dir/radio-youtube"
+rg -Fq 'target = "ytsearch%d:%s" % (SEARCH_LIMIT, query)' "$project_dir/radio-youtube"
+rg -Fq 'rows.sort(key=lambda row: row["duration"], reverse=True)' "$project_dir/radio-youtube"
+assert_no_match -F 'music.youtube.com/search?q=' "$project_dir/radio-youtube"
+assert_no_match 'VIDEO_PLAYLISTS' "$project_dir/radio-youtube"
+assert_no_match 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
+assert_no_match 'cookies-from-browser' "$project_dir/radio-youtube"
 rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
 rg -Fq 'player_arguments+=(--ytdl=no)' "$project_dir/radio-player"
+rg -Fq '"ytdl://" + .url' "$project_dir/radio-player"
+rg -Fq 'ytdl_hook-exclude=.' "$project_dir/radio-player"
+assert_no_match 'set_property_bool\("ytdl"' "$project_dir/radio-status.lua"
+assert_no_match 'youtube-browser|youtubeBrowser' "$project_dir/radio-state"
 rg -Fq 'readonly property bool sourceLoading' "$project_dir/RadioAtlas.qml"
 rg -Fq 'value === youtubeSubmittedQuery' "$project_dir/RadioAtlas.qml"
 rg -Fq 'UNAVAILABLE_TITLES' "$project_dir/radio-youtube"
-rg -Fq 'function startYoutubeRadio(' "$project_dir/RadioAtlas.qml"
-rg -Fq 'function youtubeLibraryDisplay(' "$project_dir/RadioAtlas.qml"
-rg -Fq 'function toggleYoutubeShowAll(' "$project_dir/RadioAtlas.qml"
-rg -Fq 'id: youtubeSortProcess' "$project_dir/RadioAtlas.qml"
-rg -Fq 'function startYoutubeSearchRadio(' "$project_dir/RadioAtlas.qml"
-rg -Fq 'signal alternateAccepted()' "$project_dir/SearchField.qml"
-rg -Fq '"searchradio"' "$project_dir/radio-youtube"
-rg -Fq 'openYoutubePlaylist(row.playlistId, row.name, true)' "$project_dir/RadioAtlas.qml"
-rg -Fq 'youtubeAutoplayId === value' "$project_dir/RadioAtlas.qml"
-rg -Fq 'list=RDAMVM' "$project_dir/radio-youtube"
-rg -Fq '#featured_playlists' "$project_dir/radio-youtube"
+assert_no_match 'function startYoutubeRadio\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function youtubeLibraryDisplay\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function toggleYoutubeShowAll\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'id: youtubeSortProcess' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function startYoutubeSearchRadio\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function openYoutubePlaylist\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'signal alternateAccepted\(\)' "$project_dir/SearchField.qml"
+assert_no_match -F '"searchradio"' "$project_dir/radio-youtube"
+assert_no_match 'openYoutubePlaylist\(row\.playlistId, row\.name, true\)' "$project_dir/RadioAtlas.qml"
+assert_no_match 'youtubeAutoplayId === value' "$project_dir/RadioAtlas.qml"
+assert_no_match 'list=RDAMVM' "$project_dir/radio-youtube"
+assert_no_match '#featured_playlists' "$project_dir/radio-youtube"
 rg -Fq 'def cancel_all(' "$project_dir/radio-youtube"
 
 test_root=$(mktemp -d -t 'radio-atlas-test,XXXXXX')

@@ -76,6 +76,11 @@ local function read_queue()
   return queue
 end
 
+local function youtube_entry(position)
+  local entry = read_queue()[position + 1]
+  return type(entry) == "table" and entry.source == "youtube"
+end
+
 local function write_status(state)
   if not status_path then return end
   local temporary = status_path .. "." .. tostring(mp.get_property_number("pid", 0)) .. ".tmp"
@@ -140,10 +145,6 @@ mp.register_event("file-loaded", function()
   skipped_in_a_row = 0
   schedule_update()
 end)
-local function youtube_entry(position)
-  local entry = read_queue()[position + 1]
-  return type(entry) == "table" and entry.source == "youtube"
-end
 
 mp.register_event("end-file", function(event)
   local empty_playlist = event.reason == "redirect" and not event.playlist_insert_id

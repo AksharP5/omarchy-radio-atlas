@@ -355,15 +355,12 @@ assert.deepEqual(Array.from(model.stationsForCountry(searchableStations, "de"), 
 assert.equal(model.isYoutubeUuid("79743a59665f4f324e4833515f63"), true)
 assert.equal(model.isYoutubeUuid("7974703a4c4d"), false)
 assert.equal(model.isYoutubeUuid("d28420a4-eccf-47a2-ace1-088c7e7cb7e0"), false)
-assert.equal(model.isYoutubePlaylistUuid("7974703a4c4d"), true)
 // "yt:" + "Yf_O2NH3Q_c" round-trips through the synthetic uuid.
 assert.equal(model.youtubeVideoId("79743a59665f4f324e4833515f63"), "Yf_O2NH3Q_c")
 assert.equal(model.youtubeVideoId("7974703a4c4d"), "")
 assert.equal(model.youtubeVideoId("79743a41"), "")
 assert.equal(model.youtubeVideoId(""), "")
-assert.equal(model.isYoutubePlaylistUuid("7974703a" + "a".repeat(128)), true)
-assert.equal(model.isYoutubePlaylistUuid("7974703a4c4"), false)
-assert.equal(model.isYoutubePlaylistUuid("79743a59665f4f324e4833515f63"), false)
+assert.equal(model.isYoutubePlaylistUuid, undefined)
 assert.equal(model.formatDuration(164), "2:44")
 assert.equal(model.formatDuration(3630), "1:00:30")
 assert.equal(model.formatDuration(0), "")
@@ -371,16 +368,9 @@ assert.equal(model.formatDuration(-4), "")
 assert.equal(model.youtubeDetails({
   source: "youtube", uploader: "Daft Punk", duration: 322
 }), "Daft Punk · 5:22")
-assert.equal(model.youtubeDetails({
-  source: "youtube-playlist", uploader: "Openlight Media", itemCount: 47
-}), "Openlight Media · 47 tracks")
-assert.equal(model.youtubeDetails({ source: "youtube-playlist", itemCount: 0 }), "Playlist")
 assert.equal(model.youtubeDescription({
   source: "youtube", uploader: "Daft Punk", duration: 322
-}), "Daft Punk · 5:22 · YouTube Music")
-assert.equal(model.youtubeDescription({
-  source: "youtube-playlist", uploader: "", itemCount: 0
-}), "Playlist")
+}), "Daft Punk · 5:22 · YouTube")
 
 const playlistRows = Array.from({ length: 8 }, (_, index) => ({ uuid: `queue-${index}` }))
 assert.deepEqual(
