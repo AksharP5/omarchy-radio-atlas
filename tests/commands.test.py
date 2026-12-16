@@ -37,6 +37,18 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 125)
         self.assertLessEqual(len(result.stdout), 4_194_304)
 
+    def test_deadline_with_unread_output(self):
+        for stream in ("stdout", "stderr"):
+            with self.subTest(stream=stream):
+                with subprocess.Popen([sys.executable, str(PROJECT / "radio-run"), "0.3",
+                                       sys.executable, "-c", f"import sys; sys.{stream}.write('x' * 60000)"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      pipesize=4096) as process:
+                    try:
+                        self.assertEqual(process.wait(timeout=2), 124)
+                    finally:
+                        process.communicate(timeout=3)
+
     def test_timeout_and_cancellation_reap_stubborn_descendants(self):
         for cancel in (False, True, "kill"):
             with self.subTest(cancel=cancel):
