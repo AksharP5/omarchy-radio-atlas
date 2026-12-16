@@ -11,7 +11,7 @@ pause, previous, and next controls.
 
 [View Radio Atlas on the Omarchy Plugin Marketplace](https://omarchyplugins.com/plugin.html?id=akshar.radio-atlas)
 
-![Radio Atlas showing live stations across the globe](preview.png)
+![Radio Atlas rotating between stations in New York and Berlin](preview.gif)
 
 ## Features
 
