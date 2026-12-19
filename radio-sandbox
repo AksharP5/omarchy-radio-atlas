@@ -16,7 +16,9 @@ trap cleanup EXIT INT TERM
 
 (
   cd -- "$runtime_dir" || exit
-  exec setpriv --pdeathsig TERM socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32 \
+  # nodelay avoids Nagle/delayed-ACK stalls in yt-dlp's TLS handshake;
+  # YouTube flags that extra round trip as bot traffic ("Sign in to confirm").
+  exec setpriv --pdeathsig TERM socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32,nodelay \
     UNIX-CONNECT:proxy.sock
 ) >/dev/null 2>&1 &
 bridge_pid=$!

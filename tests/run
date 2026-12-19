@@ -260,7 +260,8 @@ sed -n '/function startNextFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
 rg -Fq 'favorite-selection.json' "$project_dir/radio-state"
 rg -q 'statusReady' "$project_dir/RadioAtlas.qml" "$project_dir/BarWidget.qml"
 rg -Fq -- '--demuxer-max-bytes=8MiB' "$project_dir/radio-player"
-rg -Fq 'max-children=32' "$project_dir/radio-sandbox"
+rg -Fq 'max-children=32,nodelay' "$project_dir/radio-sandbox"
+rg -Fq 'upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)' "$project_dir/radio-proxy"
 rg -q 'MAX_ACTIVE_CONNECTIONS = 32' "$project_dir/radio-proxy"
 rg -Fq 'setpriv --pdeathsig TERM socat TCP4-LISTEN:18765' \
   "$project_dir/radio-sandbox"
@@ -945,7 +946,7 @@ tr '\0' '\n' < "/proc/$orphan_proxy_pid/cmdline" | rg -qx -- '--allow-fake-ip'
 orphan_bridge_pid=""
 for _ in $(seq 1 100); do
   orphan_bridge_pid=$(pgrep -s "$session_pid" -f \
-    '^socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32 UNIX-CONNECT:proxy.sock$' \
+    '^socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32,nodelay UNIX-CONNECT:proxy.sock$' \
     | head -n 1 || true)
   [[ -n $orphan_bridge_pid ]] && break
   sleep 0.02
