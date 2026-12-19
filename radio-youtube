@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Search YouTube anonymously through yt-dlp.
+
+Commands:
+  search QUERY       Search YouTube and list results, longest duration first.
+
+Everything printed on stdout is a bounded JSON array. Diagnostics go to stderr.
+One flat yt-dlp search runs per query, with no browser cookies or account data.
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+
+MAX_ITEMS = 500
+SEARCH_LIMIT = 20
+MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+YTDLP_SECONDS = 45
+MAX_TEXT = 160
+
+VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+PRINT_FIELDS = "%(.{id,title,uploader,duration,url})j"
+UNAVAILABLE_TITLES = frozenset((
+    "[private video]",
+    "[deleted video]",
+    "[unavailable video]",
+    "[private music]",
+    "[deleted music]",
+))
+
+
+class YoutubeError(Exception):
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+def clean_text(value, limit=MAX_TEXT):
+    if not isinstance(value, str):
+        return ""
+    value = "".join(" " if ord(character) < 32 or ord(character) == 127 else character
+                    for character in value)
+    value = re.sub(r"\s+", " ", value).strip()
+    return value[:limit]
+
+
+def number(value):
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return result if 0 <= result <= 24 * 60 * 60 else 0
+
+
+def video_uuid(video_id):
+    return ("yt:" + video_id).encode("utf-8").hex()
+
+
+def video_row(entry):
+    video_id = str(entry.get("id") or "")
+    if not VIDEO_ID.match(video_id):
+        return None
+    title = clean_text(entry.get("title")) or "YouTube video"
+    # Playback runs without browser cookies, so rows yt-dlp marks private or
+    # deleted could never start. Hide them instead of offering them.
+    if title.lower() in UNAVAILABLE_TITLES:
+        return None
+    uploader = clean_text(entry.get("uploader"))
+    if uploader == "View full playlist":
+        uploader = ""
+    return {
+        "uuid": video_uuid(video_id),
+        "name": title,
+        "url": "https://www.youtube.com/watch?v=" + video_id,
+        "source": "youtube",
+        "videoId": video_id,
+        "uploader": uploader,
+        "duration": number(entry.get("duration")),
+        # 480x360 stays inside radio-favicon's 1024px artwork bound, while the
+        # larger formats yt-dlp advertises (1280x720) would be refused by MPRIS.
+        "favicon": "https://i.ytimg.com/vi/" + video_id + "/hqdefault.jpg",
+        "country": "",
+        "countryCode": "",
+        "state": "",
+        "language": "",
+        "tags": "",
+        "codec": "",
+        "bitrate": 0,
+        "votes": 0,
+        "clicks": 0,
+        "latitude": None,
+        "longitude": None,
+    }
+
+
+ACTIVE = set()
+ACTIVE_LOCK = threading.Lock()
+CANCELLED = threading.Event()
+
+
+def terminate_all(processes):
+    for process in processes:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except OSError:
+            pass
+    for process in processes:
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def terminate(process):
+    terminate_all([process])
+
+
+def cancel_all(signum, frame):
+    """Stop every extractor group, then exit.
+
+    yt-dlp runs in its own session, so a signal aimed at this helper's process
+    group would miss it. The helper owns the extractors it started.
+    """
+    CANCELLED.set()
+    with ACTIVE_LOCK:
+        processes = list(ACTIVE)
+    terminate_all(processes)
+    os._exit(128 + signum)
+
+
+def install_signal_handlers():
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, cancel_all)
+
+
+def ytdlp_command(arguments, target):
+    ytdlp = shutil.which("yt-dlp")
+    if not ytdlp:
+        raise YoutubeError("Install yt-dlp to use YouTube in Radio Atlas.", 3)
+    return [
+        ytdlp,
+        "--skip-download",
+        "--no-warnings",
+        "--no-progress",
+        "--socket-timeout", "15",
+        *arguments,
+        "--", target,
+    ]
+
+
+def run_ytdlp(command):
+    """Run yt-dlp and return its stdout, mapping failures to YoutubeError."""
+    if CANCELLED.is_set():
+        raise YoutubeError("Cancelled.", 130)
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise YoutubeError(f"yt-dlp could not start: {error}", 3) from error
+    with ACTIVE_LOCK:
+        ACTIVE.add(process)
+    try:
+        if CANCELLED.is_set():
+            terminate(process)
+            raise YoutubeError("Cancelled.", 130)
+        try:
+            stdout, stderr = process.communicate(timeout=YTDLP_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            terminate(process)
+            raise YoutubeError("YouTube took too long to respond.", 4) from error
+    finally:
+        with ACTIVE_LOCK:
+            ACTIVE.discard(process)
+    if len(stdout) > MAX_OUTPUT_BYTES:
+        raise YoutubeError("YouTube returned too much data.", 1)
+    if process.returncode != 0:
+        detail = ""
+        for line in reversed(stderr.splitlines()):
+            line = clean_text(line, 300)
+            if line:
+                detail = line
+                break
+        raise YoutubeError(detail or "YouTube could not be reached.", 3)
+    return stdout
+
+
+def run_ytdlp_entries(target, limit):
+    command = ytdlp_command([
+        "--flat-playlist",
+        "--playlist-end", str(max(1, min(limit, MAX_ITEMS))),
+        "--print", PRINT_FIELDS,
+    ], target)
+    stdout = run_ytdlp(command)
+    entries = []
+    seen = set()
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        identity = str(entry.get("id") or "")
+        if identity and identity in seen:
+            continue
+        if identity:
+            seen.add(identity)
+        entries.append(entry)
+        if len(entries) >= min(limit, MAX_ITEMS):
+            break
+    return entries
+
+
+def tracks(target, limit):
+    rows = []
+    seen = set()
+    for entry in run_ytdlp_entries(target, limit):
+        row = video_row(entry)
+        if row is None or row["uuid"] in seen:
+            continue
+        seen.add(row["uuid"])
+        rows.append(row)
+        if len(rows) >= min(limit, MAX_ITEMS):
+            break
+    # Longest videos are usually mixes and compilations; show them first.
+    # Python's sort is stable, so equal durations keep YouTube's order.
+    rows.sort(key=lambda row: row["duration"], reverse=True)
+    return rows
+
+
+def search(query):
+    query = clean_text(query, 128)
+    if not query:
+        raise YoutubeError("Search text is empty.", 2)
+    target = "ytsearch%d:%s" % (SEARCH_LIMIT, query)
+    return tracks(target, SEARCH_LIMIT)
+
+
+def main():
+    install_signal_handlers()
+    action = sys.argv[1] if len(sys.argv) > 1 else ""
+    try:
+        if action == "search":
+            rows = search(sys.argv[2] if len(sys.argv) > 2 else "")
+        else:
+            print("Unknown action: " + action, file=sys.stderr)
+            return 2
+    except YoutubeError as error:
+        print(f"radio-youtube: {error}", file=sys.stderr)
+        return error.code
+    if not isinstance(rows, list):
+        rows = []
+    print(json.dumps(rows[:MAX_ITEMS], ensure_ascii=False, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

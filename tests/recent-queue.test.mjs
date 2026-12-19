@@ -126,4 +126,23 @@ failedSnapshot.drain()
 assert.deepEqual(failedSnapshot.savedStations.get("first"), updated,
   "A failed snapshot write must fall back without reading an older snapshot")
 
+const youtubeRow = {
+  uuid: "79743a59665f4f324e4833515f63",
+  name: "YouTube mix",
+  source: "youtube",
+  videoId: "Yf_O2NH3Q_c",
+  url: "https://www.youtube.com/watch?v=Yf_O2NH3Q_c",
+  uploader: "Daft Punk",
+  duration: 3600,
+  favicon: "https://i.ytimg.com/vi/Yf_O2NH3Q_c/hqdefault.jpg",
+}
+const youtubeRun = session()
+youtubeRun.context.runtimeStations = [youtubeRow]
+youtubeRun.context.recordPlayed(youtubeRow.uuid)
+youtubeRun.drain()
+assert.deepEqual(youtubeRun.recent, [youtubeRow.uuid],
+  "A played YouTube track must still appear in Recent")
+assert.deepEqual(youtubeRun.savedStations.get(youtubeRow.uuid), youtubeRow,
+  "Recent must retain the full YouTube track details")
+
 console.log("Recent queue tests passed")

@@ -34,6 +34,16 @@ Item {
   property var recent: []
   property string mode: "world"
   onModeChanged: if (mode !== "random") randomPlaybackPending = false
+  property var youtubeResults: []
+  property bool youtubeLoading: false
+  // Loading state of the active source only, so a background YouTube request
+  // cannot hide a radio failure (or the reverse).
+  readonly property bool sourceLoading: mode === "youtube" ? youtubeLoading : fetching
+  property string youtubeError: ""
+  property var youtubePendingRequest: null
+  // The query last submitted with Enter. Responses are matched against this, not
+  // the editable box, so typing after submitting does not discard the results.
+  property string youtubeSubmittedQuery: ""
   property string activeCountryCode: ""
   property string activeCountryName: ""
   property string browsedCountryCode: ""
@@ -100,6 +110,7 @@ Item {
   property var pendingRecentRequest: null
 
   readonly property string fetchPath: decodeURIComponent(Qt.resolvedUrl("radio-fetch").toString().replace(/^file:\/\//, ""))
+  readonly property string youtubePath: decodeURIComponent(Qt.resolvedUrl("radio-youtube").toString().replace(/^file:\/\//, ""))
   readonly property string playerPath: decodeURIComponent(Qt.resolvedUrl("radio-player").toString().replace(/^file:\/\//, ""))
   readonly property string statePath: decodeURIComponent(Qt.resolvedUrl("radio-state").toString().replace(/^file:\/\//, ""))
   readonly property string runtimePath: Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-radio-atlas"
@@ -111,13 +122,41 @@ Item {
   readonly property string favoriteSelectionPath: runtimePath + "/favorite-selection.json"
   readonly property string historySelectionPath: runtimePath + "/history-selection.json"
 
-  readonly property var displayStations: mode === "favorites"
-    ? favorites
-    : (mode === "recent" ? recent : results)
+  readonly property var displayStations: mode === "youtube"
+    ? youtubeResults
+    : (mode === "favorites"
+      ? favorites
+      : (mode === "recent" ? recent : results))
   readonly property var currentGeoStations:
     RadioModel.mergeGeoStations(worldStations, displayStations, countries)
+  readonly property var youtubeDetailRow: {
+    var row = selectedStation
+    // A radio plays tracks that are not in the visible list; show the one playing
+    // instead of whichever row happens to be highlighted.
+    if (playerRunning && !playerStopped && playingStation
+        && RadioModel.isYoutubeUuid(playingStation.uuid)
+        && (!row || row.source === "youtube")
+        && RadioModel.indexByUuid(displayStations, playingStation.uuid) < 0)
+      return playingStation
+    if (row && root.isYoutubeRow(row)) return row
+    if (playingStation && root.isYoutubeRow(playingStation)) return playingStation
+    return null
+  }
+  readonly property string youtubeArtworkSource: {
+    var row = youtubeDetailRow
+    if (!row) return ""
+    if (typeof row.favicon === "string" && /^https?:\/\//i.test(row.favicon))
+      return row.favicon
+    if (typeof row.videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(row.videoId))
+      return "https://i.ytimg.com/vi/" + row.videoId + "/hqdefault.jpg"
+    var derived = RadioModel.youtubeVideoId(row.uuid)
+    return derived ? "https://i.ytimg.com/vi/" + derived + "/hqdefault.jpg" : ""
+  }
   readonly property string playingStationName: playingStation
     ? RadioModel.cleanText(playingStation.name) : ""
+  readonly property bool playingYoutube:
+    RadioModel.isYoutubeUuid(playingStationUuid)
+
   readonly property string playingTrackTitle: {
     var title = RadioModel.cleanText(playerTitle)
     var station = playingStationName.toLowerCase()
@@ -192,7 +231,7 @@ Item {
         { input: "ENTER", action: "Play selected station" },
         { input: "SPACE", action: "Play or pause" },
         { input: "R", action: "Tune randomly" },
-        { input: "F", action: "Favorite selected station" },
+        { input: "F", action: "Favorite selected station or track" },
         { input: "M", action: "Mute or unmute" },
         { input: "+ / -", action: "Change volume" },
         { input: "ESC", action: "Back, clear, or close" },
@@ -207,6 +246,7 @@ Item {
         { input: "GLOBE WHEEL", action: "Zoom" },
         { input: "CLICK SIGNAL", action: "Play station" },
         { input: "CLICK COUNTRY", action: "Browse stations" },
+        { input: "YOUTUBE TAB", action: "Search YouTube" },
         { input: "BAR LEFT", action: "Open or close" },
         { input: "BAR MIDDLE", action: "Tune randomly" },
         { input: "BAR RIGHT", action: "Stop or resume playback" },
@@ -443,6 +483,113 @@ Item {
     setSelection(recent.length > 0 ? 0 : -1)
   }
 
+  function isYoutubeRow(row) {
+    return !!row && (row.source === "youtube" || typeof row.videoId === "string"
+      || RadioModel.isYoutubeUuid(row.uuid))
+  }
+
+  function setYoutubeResults(rows, preserveSelection) {
+    var selectedUuid = preserveSelection && selectedStation ? selectedStation.uuid : ""
+    var fromKeyboard = preserveSelection && keyboardSelectionVisible
+    youtubeResults = Array.isArray(rows) ? rows : []
+    var index = RadioModel.indexByUuid(youtubeResults, selectedUuid)
+    setSelection(index >= 0 ? index : (youtubeResults.length > 0 ? 0 : -1), fromKeyboard)
+  }
+
+  function showYoutube() {
+    searchDebounce.stop()
+    cancelPendingFetch()
+    searchField.text = ""
+    fetchError = ""
+    localError = ""
+    activeCountryCode = ""
+    activeCountryName = ""
+    youtubeError = ""
+    mode = "youtube"
+    setYoutubeResults(youtubeResults, true)
+    keyCatcher.forceActiveFocus()
+  }
+
+  function startYoutube(query) {
+    var nextValue = String(query || "").trim()
+    if (!nextValue) return
+    if (youtubeProcess.running) {
+      if (youtubeProcess.value === nextValue) {
+        // The running request is the one wanted; drop any superseded request queued behind it.
+        youtubePendingRequest = null
+        return
+      }
+      youtubePendingRequest = nextValue
+      youtubeLoading = true
+      return
+    }
+    youtubeError = ""
+    youtubeLoading = true
+    youtubeProcess.value = nextValue
+    youtubeProcess.output = ""
+    youtubeProcess.errorOutput = ""
+    youtubeProcess.command = [youtubePath, "search", nextValue]
+    youtubeProcess.running = true
+  }
+
+  function applyYoutubeRows(value, failure, output, stderr) {
+    var rows = null
+    if (!failure) {
+      try {
+        var parsed = JSON.parse(output || "[]")
+        if (Array.isArray(parsed)) rows = parsed.filter(function(row) {
+          return row && typeof row === "object"
+            && typeof row.uuid === "string" && row.uuid.length <= 160
+            && typeof row.name === "string" && row.name.length <= 160
+        }).slice(0, 500)
+      } catch (error) {
+        rows = null
+      }
+    }
+
+    if (failure || rows === null) {
+      var detail = String(stderr || "").split(/\r?\n/).map(function(line) {
+        return line.trim()
+      }).filter(function(line) { return line !== "" }).pop() || ""
+      detail = detail.replace(/^radio-youtube:\s*/i, "")
+        .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim()
+      if (value === youtubeSubmittedQuery)
+        youtubeError = detail.slice(0, 200) || "YouTube is unavailable. Try again shortly."
+    } else if (value === youtubeSubmittedQuery) {
+      youtubeError = ""
+      // Only the latest submitted query may fill the bound list; a superseded
+      // search must not show its rows under a newer query.
+      if (mode === "youtube") setYoutubeResults(rows, true)
+      else youtubeResults = rows
+    }
+
+    var pending = youtubePendingRequest
+    youtubePendingRequest = null
+    if (pending) {
+      Qt.callLater(function() { root.startYoutube(pending) })
+      return
+    }
+    youtubeLoading = false
+  }
+
+  function startYoutubeSearch(text) {
+    var query = String(text || "").trim()
+    if (!query) {
+      youtubeSubmittedQuery = ""
+      youtubeError = ""
+      youtubeLoading = false
+      youtubeResults = []
+      setSelection(-1)
+      return
+    }
+    if (searchField.text !== query) searchField.text = query
+    youtubeSubmittedQuery = query
+    youtubeError = ""
+    youtubeResults = []
+    setSelection(-1)
+    startYoutube(query)
+  }
+
   function previewSearch(text) {
     var query = String(text || "").trim()
     if (!query) {
@@ -457,6 +604,10 @@ Item {
 
   function search(text) {
     var query = String(text || "").trim()
+    if (mode === "youtube") {
+      startYoutubeSearch(query)
+      return
+    }
     if (!previewSearch(query)) return
     startFetch("search", query)
   }
@@ -536,6 +687,7 @@ Item {
     function append(uuid) {
       var value = String(uuid || "")
       if (!/^[0-9A-Fa-f-]{20,64}$/.test(value) || seen["$" + value]) return
+      if (RadioModel.isYoutubeUuid(value)) return
       seen["$" + value] = true
       output.push(value)
     }
@@ -908,7 +1060,13 @@ Item {
   function emptyStateText() {
     if (fetchError) return fetchError
     if (localError) return localError
-    if (mode === "favorites") return "No favorites yet · Select a station and press F"
+    if (mode === "youtube") {
+      if (youtubeError) return youtubeError
+      if (youtubeSubmittedQuery)
+        return "No YouTube results match “" + youtubeSubmittedQuery + "”"
+      return "Search YouTube for mixes and tracks"
+    }
+    if (mode === "favorites") return "No favorites yet · Select a station or track and press F"
     if (mode === "recent") return "No listening history yet"
     if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”"
     if (mode === "country") return "No working stations found in " + (activeCountryName || "this country")
@@ -1165,6 +1323,32 @@ Item {
         }
       }
 
+    }
+  }
+
+  RadioProcess {
+    id: youtubeProcess
+    property string value: ""
+    property string output: ""
+    property string errorOutput: ""
+    command: []
+    timeoutSeconds: 60
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: youtubeProcess.output = text
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: youtubeProcess.errorOutput = text
+    }
+    onExited: function(exitCode) {
+      var finishedValue = value
+      var finishedOutput = output
+      var finishedError = errorOutput
+      output = ""
+      errorOutput = ""
+      root.applyYoutubeRows(finishedValue, exitCode !== 0,
+        finishedOutput, finishedError)
     }
   }
 
@@ -1538,7 +1722,8 @@ Item {
           if (event.key === Qt.Key_Escape) {
             if (searchField.text) {
               searchField.clear()
-              root.showWorld()
+              if (root.mode === "youtube") root.startYoutubeSearch("")
+              else root.showWorld()
             }
             else keyCatcher.forceActiveFocus()
             event.accepted = true
@@ -1589,7 +1774,8 @@ Item {
         } else if (event.key === Qt.Key_M) {
           root.playerAction("mute")
           event.accepted = true
-        } else if (event.key === Qt.Key_F && root.selectedStation) {
+        } else if (event.key === Qt.Key_F && root.selectedStation
+            && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
           root.toggleFavorite(root.selectedStation.uuid)
           event.accepted = true
         }
@@ -1638,11 +1824,13 @@ Item {
           anchors.rightMargin: Style.spacing.sm
           anchors.verticalCenter: parent.verticalCenter
           width: Math.min(Style.space(330), card.width * 0.32)
-          placeholderText: "Search station, country, or genre"
+          placeholderText: root.mode === "youtube"
+            ? "Search YouTube" : "Search station, country, or genre"
           maximumLength: 128
           foreground: root.foreground
           accent: root.accent
           onTextEdited: {
+            if (root.mode === "youtube") return
             if (!root.previewSearch(text)) return
             searchDebounce.restart()
           }
@@ -1724,6 +1912,7 @@ Item {
           Globe {
             id: globe
             anchors.fill: parent
+            visible: root.mode !== "youtube"
             // Equal inset on all sides so the globe doesn't merge with the window border.
             anchors.margins: root.edgeInset
             countries: root.countries
@@ -1751,8 +1940,106 @@ Item {
             onCountryActivated: function(code, name) { root.browseCountry(code, name) }
           }
 
+          Item {
+            id: youtubePane
+            anchors.fill: parent
+            anchors.margins: root.edgeInset
+            visible: root.mode === "youtube"
+            clip: true
+            readonly property var row: root.youtubeDetailRow
+            readonly property string rowMeta: row ? RadioModel.youtubeDescription(row) : ""
+
+            Rectangle {
+              id: youtubeArtworkFrame
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              height: Math.max(Style.space(150), Math.min(parent.height * 0.54, width * 9 / 16))
+              radius: Style.cornerRadius
+              color: root.mapSphere
+              border.color: root.faint
+              border.width: 1
+              clip: true
+
+              Image {
+                id: youtubeArtwork
+                anchors.fill: parent
+                source: root.youtubeArtworkSource
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+                smooth: true
+                sourceSize.width: Math.max(1, Math.round(width))
+                sourceSize.height: Math.max(1, Math.round(height))
+              }
+
+              Text {
+                anchors.centerIn: parent
+                width: parent.width - Style.spacing.panelPadding * 2
+                visible: youtubeArtwork.status !== Image.Ready
+                text: root.youtubeLoading ? "LOADING FROM YOUTUBE" : "YOUTUBE"
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: Style.font.menuFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+              }
+            }
+
+            Text {
+              id: youtubeDetailTitle
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: youtubeArtworkFrame.bottom
+              anchors.topMargin: Style.spacing.md
+              text: youtubePane.row ? RadioModel.cleanText(youtubePane.row.name) : "YouTube"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.heading
+              font.bold: true
+              wrapMode: Text.Wrap
+              maximumLineCount: 2
+              elide: Text.ElideRight
+            }
+
+            Text {
+              id: youtubeDetailMeta
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: youtubeDetailTitle.bottom
+              anchors.topMargin: Style.spacing.xs
+              text: youtubePane.row ? youtubePane.rowMeta
+                : (root.youtubeLoading ? "Searching YouTube…"
+                  : "Search above to find mixes and tracks.")
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+              maximumLineCount: 2
+              elide: Text.ElideRight
+            }
+
+            Text {
+              id: youtubeDetailHint
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
+              text: youtubePane.row ? "Press Enter to play this track"
+                : "Search YouTube for mixes and tracks"
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+            }
+          }
+
           Rectangle {
             id: zoomControls
+            visible: root.mode !== "youtube"
             anchors.right: parent.right
             anchors.rightMargin: root.overlaySideInset
             anchors.bottom: signalCount.top
@@ -1842,6 +2129,7 @@ Item {
 
           Text {
             id: mapHint
+            visible: root.mode !== "youtube"
             anchors.left: parent.left
             anchors.leftMargin: root.overlaySideInset
             anchors.right: signalCount.left
@@ -1870,6 +2158,7 @@ Item {
 
           Text {
             id: signalCount
+            visible: root.mode !== "youtube"
             anchors.right: parent.right
             anchors.rightMargin: root.overlaySideInset
             anchors.bottom: parent.bottom
@@ -1941,6 +2230,16 @@ Item {
                 fontSize: Style.font.caption
                 onClicked: root.showRecent()
               }
+              Button {
+                id: youtubeTab
+                text: "YouTube"
+                selected: root.mode === "youtube"
+                focusable: true
+                foreground: root.foreground
+                accent: root.accent
+                fontSize: Style.font.caption
+                onClicked: root.showYoutube()
+              }
             }
 
             Rectangle {
@@ -1954,7 +2253,8 @@ Item {
             // Always-visible active tab marker; Button fill is overridden by hover/focus.
             Rectangle {
               readonly property Item tab: root.mode === "favorites" ? favoritesTab
-                : root.mode === "recent" ? recentTab : worldTab
+                : root.mode === "recent" ? recentTab
+                : root.mode === "youtube" ? youtubeTab : worldTab
               x: tabRow.x + tab.x
               width: tab.width
               anchors.bottom: parent.bottom
@@ -2012,7 +2312,8 @@ Item {
                   ? Style.hoverFillFor(root.foreground, root.accent)
                   : "transparent")
 
-              Accessible.name: modelData.name + ", " + RadioModel.stationMeta(modelData)
+              Accessible.name: modelData.name + ", " + (root.isYoutubeRow(modelData)
+                ? RadioModel.youtubeDetails(modelData) : RadioModel.stationMeta(modelData))
               Accessible.role: Accessible.ListItem
               Accessible.selected: root.selectedIndex === index
               Accessible.onPressAction: {
@@ -2066,7 +2367,9 @@ Item {
                 anchors.rightMargin: Style.spacing.sm
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Style.space(9)
-                text: RadioModel.stationDetails(stationRow.modelData, 2)
+                text: root.isYoutubeRow(stationRow.modelData)
+                  ? RadioModel.youtubeDetails(stationRow.modelData)
+                  : RadioModel.stationDetails(stationRow.modelData, 2)
                 horizontalAlignment: Text.AlignLeft
                 textFormat: Text.PlainText
                 color: root.dim
@@ -2115,7 +2418,8 @@ Item {
             Text {
               anchors.centerIn: parent
               width: parent.width - Style.spacing.panelPadding * 2
-              visible: (!root.fetching || !root.remoteMode) && root.displayStations.length === 0
+              visible: (!root.sourceLoading || !root.remoteMode)
+                && root.displayStations.length === 0
               text: root.emptyStateText()
               textFormat: Text.PlainText
               color: root.fetchError || root.localError ? root.urgent : root.dim
@@ -2127,8 +2431,9 @@ Item {
 
             Text {
               anchors.centerIn: parent
-              visible: root.fetching && root.remoteMode && root.displayStations.length === 0
-              text: "LOADING STATIONS"
+              visible: root.sourceLoading && root.remoteMode
+                && root.displayStations.length === 0
+              text: root.mode === "youtube" ? "LOADING FROM YOUTUBE" : "LOADING STATIONS"
               textFormat: Text.PlainText
               color: root.dim
               font.family: Style.font.menuFamily
@@ -2267,9 +2572,11 @@ Item {
               text: root.playerError
                 ? root.playerError
                 : root.streamError ? root.streamError + " · Play to retry, or Next"
-                : (!root.playerRunning ? "Choose a signal to begin"
+                : (!root.playerRunning
+                  ? (root.mode === "youtube" ? "Choose a track to begin" : "Choose a signal to begin")
                 : (root.playerStopped ? "Stopped" : root.playerPaused ? "Paused" : "Live")
-                  + (root.playlistCount > 1 ? " · " + root.playlistCount + " stations queued" : ""))
+                  + (root.playlistCount > 1 ? " · " + root.playlistCount
+                    + (root.playingYoutube ? " tracks queued" : " stations queued") : ""))
               textFormat: Text.PlainText
               color: root.playerError || root.streamError ? root.urgent : root.dim
               font.family: Style.font.menuFamily
@@ -2286,8 +2593,8 @@ Item {
               visible: root.playerRunning && root.playingStationUuid !== ""
               iconText: root.isFavorite(root.playingStationUuid) ? "\uf005" : "\uf006"
               tooltipText: root.isFavorite(root.playingStationUuid)
-                ? "Remove playing station from favorites"
-                : "Add playing station to favorites"
+                ? "Remove playing station or track from favorites"
+                : "Add playing station or track to favorites"
               focusable: true
               foreground: root.isFavorite(root.playingStationUuid)
                 ? root.favoriteColor : root.foreground

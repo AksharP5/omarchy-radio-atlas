@@ -74,6 +74,7 @@ TestCase {
   property int plays: 0
   property int viewPositionRequests: 0
   function isFavorite(uuid) { return false }
+  function isYoutubeRow(row) { return false }
   function toggleFavorite(uuid) {}
   function playSelected() { plays++ }
   function emptyStateText() { return "" }

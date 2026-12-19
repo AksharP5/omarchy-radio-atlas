@@ -37,9 +37,11 @@ python3 "$project_dir/tests/search-field.test.py"
 node "$project_dir/tests/model.test.mjs"
 node "$project_dir/tests/search.test.mjs"
 node "$project_dir/tests/search-queue.test.mjs"
+node "$project_dir/tests/youtube-flow.test.mjs"
 node "$project_dir/tests/country-refresh.test.mjs"
 python3 "$project_dir/tests/fetch-cleanup.test.py"
 python3 "$project_dir/tests/fetch-normalization.test.py"
+python3 "$project_dir/tests/youtube.test.py"
 python3 "$project_dir/tests/country-watcher.test.py"
 node "$project_dir/tests/expansion.test.mjs"
 node "$project_dir/tests/selection.test.mjs"
@@ -258,12 +260,60 @@ sed -n '/function startNextFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
 rg -Fq 'favorite-selection.json' "$project_dir/radio-state"
 rg -q 'statusReady' "$project_dir/RadioAtlas.qml" "$project_dir/BarWidget.qml"
 rg -Fq -- '--demuxer-max-bytes=8MiB' "$project_dir/radio-player"
-rg -Fq 'max-children=32' "$project_dir/radio-sandbox"
+rg -Fq 'max-children=32,nodelay' "$project_dir/radio-sandbox"
+rg -Fq 'upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)' "$project_dir/radio-proxy"
 rg -q 'MAX_ACTIVE_CONNECTIONS = 32' "$project_dir/radio-proxy"
 rg -Fq 'setpriv --pdeathsig TERM socat TCP4-LISTEN:18765' \
   "$project_dir/radio-sandbox"
 rg -Fq 'bwrap --unshare-net --unshare-pid --die-with-parent' \
   "$project_dir/radio-session"
+rg -Fq 'readonly property string youtubePath' "$project_dir/RadioAtlas.qml"
+rg -q 'function showYoutube()' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function startYoutube(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function setYoutubeResults(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function isYoutubeRow(' "$project_dir/RadioAtlas.qml"
+rg -Fq 'function startYoutubeSearch(' "$project_dir/RadioAtlas.qml"
+rg -Fq '[youtubePath, "search", nextValue]' "$project_dir/RadioAtlas.qml"
+rg -Fq 'row.uuid.length <= 160' "$project_dir/RadioAtlas.qml"
+rg -Fq 'id: youtubeTab' "$project_dir/RadioAtlas.qml"
+rg -Fq 'id: youtubePane' "$project_dir/RadioAtlas.qml"
+sed -n '/function toggleFavorite/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | assert_no_match 'isYoutubeUuid'
+sed -n '/function randomExclusions/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | rg -Fq 'RadioModel.isYoutubeUuid(value)'
+sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | rg -Fq 'recordPlayed(nextPlayingUuid)'
+sed -n '/function applyPlayerState/,/^  }/p' "$project_dir/RadioAtlas.qml" \
+  | assert_no_match 'isYoutubeUuid'
+assert_no_match 'youtube|YouTube' "$project_dir/radio-fetch"
+rg -Fq 'target = "ytsearch%d:%s" % (SEARCH_LIMIT, query)' "$project_dir/radio-youtube"
+rg -Fq 'rows.sort(key=lambda row: row["duration"], reverse=True)' "$project_dir/radio-youtube"
+assert_no_match -F 'music.youtube.com/search?q=' "$project_dir/radio-youtube"
+assert_no_match 'VIDEO_PLAYLISTS' "$project_dir/radio-youtube"
+assert_no_match 'https://www.youtube.com/feed/playlists' "$project_dir/radio-youtube"
+assert_no_match 'cookies-from-browser' "$project_dir/radio-youtube"
+rg -Fq 'player_arguments+=(--ytdl --ytdl-format=bestaudio/best)' "$project_dir/radio-player"
+rg -Fq 'player_arguments+=(--ytdl=no)' "$project_dir/radio-player"
+rg -Fq '"ytdl://" + .url' "$project_dir/radio-player"
+rg -Fq 'ytdl_hook-exclude=.' "$project_dir/radio-player"
+assert_no_match 'set_property_bool\("ytdl"' "$project_dir/radio-status.lua"
+assert_no_match 'youtube-browser|youtubeBrowser' "$project_dir/radio-state"
+rg -Fq 'readonly property bool sourceLoading' "$project_dir/RadioAtlas.qml"
+rg -Fq 'value === youtubeSubmittedQuery' "$project_dir/RadioAtlas.qml"
+rg -Fq 'UNAVAILABLE_TITLES' "$project_dir/radio-youtube"
+assert_no_match 'function startYoutubeRadio\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function youtubeLibraryDisplay\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function toggleYoutubeShowAll\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'id: youtubeSortProcess' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function startYoutubeSearchRadio\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'function openYoutubePlaylist\(' "$project_dir/RadioAtlas.qml"
+assert_no_match 'signal alternateAccepted\(\)' "$project_dir/SearchField.qml"
+assert_no_match -F '"searchradio"' "$project_dir/radio-youtube"
+assert_no_match 'openYoutubePlaylist\(row\.playlistId, row\.name, true\)' "$project_dir/RadioAtlas.qml"
+assert_no_match 'youtubeAutoplayId === value' "$project_dir/RadioAtlas.qml"
+assert_no_match 'list=RDAMVM' "$project_dir/radio-youtube"
+assert_no_match '#featured_playlists' "$project_dir/radio-youtube"
+rg -Fq 'def cancel_all(' "$project_dir/radio-youtube"
 
 test_root=$(mktemp -d -t 'radio-atlas-test,XXXXXX')
 listener_pid=""
@@ -896,7 +946,7 @@ tr '\0' '\n' < "/proc/$orphan_proxy_pid/cmdline" | rg -qx -- '--allow-fake-ip'
 orphan_bridge_pid=""
 for _ in $(seq 1 100); do
   orphan_bridge_pid=$(pgrep -s "$session_pid" -f \
-    '^socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32 UNIX-CONNECT:proxy.sock$' \
+    '^socat TCP4-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork,max-children=32,nodelay UNIX-CONNECT:proxy.sock$' \
     | head -n 1 || true)
   [[ -n $orphan_bridge_pid ]] && break
   sleep 0.02

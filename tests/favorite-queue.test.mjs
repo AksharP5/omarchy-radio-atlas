@@ -176,4 +176,26 @@ assert.equal(failedHistory.context.localError, "Listening history could not be u
 failedHistory.context.completeHistory(0)
 assert.equal(failedHistory.context.localError, "")
 
+const youtubeRow = {
+  uuid: "79743a59665f4f324e4833515f63",
+  name: "YouTube mix",
+  source: "youtube",
+  videoId: "Yf_O2NH3Q_c",
+  url: "https://www.youtube.com/watch?v=Yf_O2NH3Q_c",
+  uploader: "Daft Punk",
+  duration: 3600,
+  favicon: "https://i.ytimg.com/vi/Yf_O2NH3Q_c/hqdefault.jpg",
+}
+for (const visible of [true, false]) {
+  const run = session()
+  run.context.displayStations = visible ? [youtubeRow] : []
+  run.context.playingStationUuid = visible ? "" : youtubeRow.uuid
+  run.context.runtimeStations = [youtubeRow]
+  run.context.toggleFavorite(youtubeRow.uuid)
+  run.drain()
+  assert.deepEqual([...run.saved.values()], [youtubeRow], visible
+    ? "Favoriting a YouTube result saves its track data"
+    : "Favoriting the playing YouTube track retains its details outside the visible list")
+}
+
 console.log("Favorite queue tests passed")

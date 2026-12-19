@@ -139,6 +139,7 @@ def connect_public(host: str, port: int, *, allow_fake_ip: bool = False):
         upstream = None
         try:
             upstream = socket.socket(family, kind, protocol)
+            upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             upstream.settimeout(12)
             upstream.connect(address)
             return upstream
