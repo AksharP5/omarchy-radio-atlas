@@ -110,7 +110,8 @@ def public_endpoints(host: str, port: int, *, allow_fake_ip: bool = False):
         if key in seen:
             continue
         if len(seen) >= MAX_RESOLVED_ENDPOINTS:
-            raise ProxyError(b"502 Bad Gateway")
+            # Large broadcasters publish more. Only the addresses checked here are used.
+            break
         seen.add(key)
         ip = ipaddress.ip_address(address[0].split("%", 1)[0])
         nat64 = isinstance(ip, ipaddress.IPv6Address) and ip in NAT64_WELL_KNOWN
