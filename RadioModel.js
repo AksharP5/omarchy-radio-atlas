@@ -251,9 +251,11 @@ function nextCountryDetail(detailed, scale, enterScale, exitScale) {
   return scale >= (detailed ? exitScale : enterScale)
 }
 
+// Later features are drawn over earlier ones, so the last match is the one on
+// top: a small territory listed after the coarse outline that swallows it.
 function countryAt(features, latitude, longitude) {
   var rows = Array.isArray(features) ? features : []
-  for (var i = 0; i < rows.length; i++) {
+  for (var i = rows.length - 1; i >= 0; i--) {
     var feature = rows[i]
     if (!feature || !feature.geometry) continue
     var geometry = feature.geometry
