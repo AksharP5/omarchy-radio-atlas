@@ -54,23 +54,40 @@ combine() {
 combine "$work/ne_50m.geojson" "$work/ne_50m_units.geojson" "$work/detail.geojson"
 combine "$work/ne_110m.geojson" "$work/ne_110m_units.geojson" "$work/world.geojson"
 
-# build INPUT SIMPLIFY PRECISION OUTPUT
+# build INPUT SIMPLIFY PRECISION OUTPUT [islands]
 # SIMPLIFY is a share of vertices to keep, a mapshaper expression giving that
 # share for each feature, or empty to keep the geometry as is.
+# keep-shapes saves one outline per feature, so a country made of several
+# islands would lose all but its largest. With "islands", every outline is
+# simplified as a feature of its own and the countries are put back together.
 build() {
-  local simplify=() output status=0
+  local simplify=() explode=() fields=name,code output status=0
   if [[ $2 == *"?"* ]]; then
     simplify=(-simplify variable "percentage=$2" keep-shapes)
   elif [[ -n $2 ]]; then
     simplify=(-simplify "$2" keep-shapes)
   fi
+  if [[ ${5:-} == islands ]]; then
+    explode=(-each 'part = this.id' -explode)
+    fields=name,code,part
+  fi
   output=$("${mapshaper[@]}" "$1" \
+    ${explode[@]+"${explode[@]}"} \
     ${simplify[@]+"${simplify[@]}"} \
-    -filter-fields name,code \
+    -filter-fields "$fields" \
     -o format=geojson precision="$3" "$4" 2>&1) || status=$?
   # Hide mapshaper's [o] progress lines; a no-match from grep is not an error.
   grep -v '^\[o\]' <<<"$output" || [[ $? -eq 1 ]]
-  return "$status"
+  [[ $status -eq 0 && ${5:-} == islands ]] || return "$status"
+  jq -c '.features |= (group_by(.properties.part) | map({
+      type: "Feature",
+      properties: (.[0].properties | del(.part)),
+      geometry: (if length == 1 then .[0].geometry
+        else {type: "MultiPolygon", coordinates: [.[].geometry
+          | if .type == "Polygon" then .coordinates else .coordinates[] end]}
+        end)
+    }))' "$4" > "$4.joined"
+  mv "$4.joined" "$4"
 }
 
 # Places the 1:110m data leaves out are small, mostly islands. The detailed map
@@ -79,7 +96,7 @@ jq -c --slurpfile world "$work/world.geojson" '
   [$world[0].features[].properties.code] as $present
   | .features |= map(.properties.small = (.properties.code as $code | $present | index($code) | not))' \
   "$work/detail.geojson" > "$work/detail-marked.geojson"
-build "$work/detail-marked.geojson" "small ? '100%' : '$detail'" 0.0001 "$project_dir/assets/countries.json"
+build "$work/detail-marked.geojson" "small ? '100%' : '$detail'" 0.0001 "$project_dir/assets/countries.json" islands
 
 # They join the world-view map with a coarse 1:50m outline, since they cover a
 # few pixels at world zoom, and come last so they sit on top of a 1:110m

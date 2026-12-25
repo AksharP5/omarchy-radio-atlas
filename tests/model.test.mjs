@@ -479,6 +479,14 @@ function project(world, v) {
 }
 
 // On the real maps, every skipped ring is off screen, and no ring that crosses the limb is skipped.
+// A country's smaller islands survive simplification on the detailed map.
+for (const [code, latitude, longitude] of [
+  ["PT", 32.75, -16.95], ["PT", 37.78, -25.5], ["ES", 38.98, 1.43],
+  ["GB", 60.3, -1.3], ["DK", 55.12, 14.9]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} island at ${latitude},${longitude}`)
+}
+
 for (const name of ["countries.json", "countries-world.json"]) {
   const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
   const rings = []
