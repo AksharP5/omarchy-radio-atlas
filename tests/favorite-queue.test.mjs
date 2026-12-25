@@ -39,6 +39,7 @@ function session() {
       setText(text) { selection = JSON.parse(text); this.saveSucceeded = true },
     },
     applyLocalState() {},
+    restoreSource() {},
     refreshLocalSelection() {},
     requestLocalStateReload() { reloads++ },
     Qt: { callLater(callback) { callbacks.push(callback) } },

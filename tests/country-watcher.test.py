@@ -43,6 +43,7 @@ ShellRoot {
   property string fetchValue: "US"
   property string countryCachePath: CACHE
   property bool countryCacheLoaded: false
+  property bool tvSource: false
   property bool prepared: false
   property bool reported: false
   property var results: SEED

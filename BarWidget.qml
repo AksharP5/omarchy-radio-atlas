@@ -18,6 +18,7 @@ BarWidget {
   property int reportedVolume: 70
   property int pendingVolume: -1
   property string playerTitle: ""
+  property bool playingTv: false
   property bool statusReady: false
   property bool playerStateReady: false
   readonly property string playerPath: decodeURIComponent(Qt.resolvedUrl("radio-player").toString().replace(/^file:\/\//, ""))
@@ -46,6 +47,7 @@ BarWidget {
       if (root.pendingVolume < 0) root.playerVolume = root.reportedVolume
       root.playerTitle = root.singleLineText(
         state.title || (state.station && state.station.name) || "", 160)
+      root.playingTv = !!state.station && state.station.kind === "tv"
       root.playerStateReady = true
     } catch (error) {
       return
@@ -147,9 +149,9 @@ BarWidget {
     bar: root.bar
     text: "\uf0ac"
     active: root.playerRunning && !root.playerStopped && !root.playerPaused
-    tooltipText: root.playerStopped ? "Radio stopped"
+    tooltipText: root.playerStopped ? (root.playingTv ? "TV stopped" : "Radio stopped")
       : root.playerRunning
-      ? (root.streamError ? root.streamError + ": " : root.playerPaused ? "Radio paused: " : "Playing: ")
+      ? (root.streamError ? root.streamError + ": " : root.playerPaused ? (root.playingTv ? "TV paused: " : "Radio paused: ") : "Playing: ")
         + root.safeTooltipText(root.playerTitle)
         + " · " + (root.playerMuted ? "muted" : root.playerVolume + "%")
       : "Open Radio Atlas"

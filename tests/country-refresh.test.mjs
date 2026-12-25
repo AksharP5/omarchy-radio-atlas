@@ -60,6 +60,7 @@ try {
     mode: "country",
     browsedCountryCode: "US",
     countryCacheLoaded: false,
+    tvSource: false,
     fetchValue: "US",
     stations: preview,
     worldStations: preview,

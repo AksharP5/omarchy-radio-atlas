@@ -3,8 +3,20 @@ set -euo pipefail
 
 arguments=" $* "
 [[ $arguments == *" --cache-secs=20 "* ]]
-[[ $arguments == *" --demuxer-max-bytes=8MiB "* ]]
-[[ $arguments == *" --demuxer-max-back-bytes=2MiB "* ]]
+if [[ $arguments == *" --wayland-app-id=radio-atlas-tv "* ]]; then
+  # TV channels need a video window and yt-dlp, with a bounded cache.
+  [[ $arguments == *" --force-window=immediate "* ]]
+  [[ $arguments != *" --no-video "* ]]
+  [[ $arguments == *" --ytdl=yes "* ]]
+  [[ $arguments == *" --demuxer-max-bytes=150MiB "* ]]
+  [[ $arguments == *" --demuxer-max-back-bytes=50MiB "* ]]
+  [[ -z ${RADIO_ATLAS_TEST_TV_MARKER:-} ]] || : > "$RADIO_ATLAS_TEST_TV_MARKER"
+else
+  [[ $arguments == *" --no-video "* ]]
+  [[ $arguments == *" --ytdl=no "* ]]
+  [[ $arguments == *" --demuxer-max-bytes=8MiB "* ]]
+  [[ $arguments == *" --demuxer-max-back-bytes=2MiB "* ]]
+fi
 [[ $arguments == *" --network-timeout=30 "* ]]
 [[ $arguments == *" --load-unsafe-playlists=no "* ]]
 mapfile -t interfaces < <(ip -o link show | awk -F': ' '{ print $2 }')

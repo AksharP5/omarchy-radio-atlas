@@ -23,3 +23,10 @@ The UI and fetch script share this bundled snapshot, so lookup works offline
 without another network request. Update it when country names or codes change.
 
 Source: https://de1.api.radio-browser.info/json/countries
+
+# TV channels
+
+`radio-tv-fetch` and the TV player options are adapted from TV Atlas
+(https://github.com/dincercelik/omarchy-tv-atlas), MIT License,
+Copyright (c) 2026 Dincer Celik. Channel data is downloaded at run time from
+Famelack (https://github.com/famelack/famelack-data), MIT License.

@@ -25,7 +25,7 @@ jq -e '
   and .keepLoaded == true
 ' "$project_dir/manifest.json" >/dev/null
 
-bash -n "$project_dir/radio-fetch" "$project_dir/radio-player" \
+bash -n "$project_dir/radio-fetch" "$project_dir/radio-tv-fetch" "$project_dir/radio-player" \
   "$project_dir/radio-sandbox" "$project_dir/radio-session" "$project_dir/radio-state" \
   "$project_dir/radio-window" \
   "$project_dir/tests/fixtures/"*
@@ -37,9 +37,11 @@ python3 "$project_dir/tests/search-field.test.py"
 node "$project_dir/tests/model.test.mjs"
 node "$project_dir/tests/search.test.mjs"
 node "$project_dir/tests/search-queue.test.mjs"
+node "$project_dir/tests/source-switch.test.mjs"
 node "$project_dir/tests/country-refresh.test.mjs"
 python3 "$project_dir/tests/fetch-cleanup.test.py"
 python3 "$project_dir/tests/fetch-normalization.test.py"
+python3 "$project_dir/tests/tv-fetch.test.py"
 python3 "$project_dir/tests/country-watcher.test.py"
 node "$project_dir/tests/expansion.test.mjs"
 node "$project_dir/tests/selection.test.mjs"
@@ -54,11 +56,14 @@ node "$project_dir/tests/window-sizing.test.mjs"
 node "$project_dir/tests/header-layout.test.mjs"
 node "$project_dir/tests/controls-layout.test.mjs"
 node "$project_dir/tests/zoom-controls.test.mjs"
+node "$project_dir/tests/source-switch-layout.test.mjs"
 node "$project_dir/tests/theme-palette.test.mjs"
 python3 "$project_dir/tests/proxy.test.py"
 python3 "$project_dir/tests/favicon.test.py"
 python3 "$project_dir/tests/playback.test.py"
 python3 "$project_dir/tests/saved-stations.test.py"
+python3 "$project_dir/tests/tv-playback.test.py"
+python3 "$project_dir/tests/video-fallback.test.py"
 QT_QUICK_BACKEND=software QT_NO_XDG_DESKTOP_PORTAL=1 QT_QPA_PLATFORMTHEME= \
   /usr/lib/qt6/bin/qmltestrunner \
   -platform offscreen -input "$project_dir/tests/qml"

@@ -438,7 +438,7 @@ case "$action" in
       (( ${#exclusions} <= 4096 )) || { echo 'Too many excluded station ids' >&2; exit 2; }
     fi
     saved_exclusions=$("$state_path" get 2>/dev/null | jq -r '
-      [.recent[]?.uuid
+      [.recent[]? | select(type == "object" and .kind != "tv") | .uuid
         | select(type == "string" and length >= 20 and length <= 64)
         | select(test("^[0-9A-Fa-f-]+$"))][:30]
       | join(",")

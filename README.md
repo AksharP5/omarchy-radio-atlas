@@ -15,6 +15,7 @@ pause, previous, and next controls.
 
 ## Features
 
+- A Radio / TV switch in the header: the same globe, search, favorites, history, and random tuning for live TV channels
 - Kinetic drag rotation that highlights a nearby station when it settles, plus deep wheel and button zoom on a theme-aware globe
 - A fast cached world view that progressively adds thousands of stations and keeps the session catalog when closed
 - Country stations stay on the session globe and take priority over background signals
@@ -46,6 +47,8 @@ provides its own MPRIS controls and disables automatic mpv script loading for
 this player instance.
 Search pasting uses `wl-paste` from `wl-clipboard`. Track copying uses the shell's
 clipboard directly.
+TV channels that are YouTube live streams also need `yt-dlp`
+(`omarchy pkg add yt-dlp`); everything else works without it.
 
 ## Remove
 
@@ -74,6 +77,7 @@ Favorites, listening history, volume, and the selected audio output remain in
 | Enter | Play selected station |
 | Space | Play or pause |
 | `R` | Tune a random station |
+| `T` or the Radio / TV buttons | Switch between radio stations and TV channels |
 | `F` | Favorite selected station |
 | `+` / `-` | Raise or lower radio volume |
 | `M` | Mute or unmute |
@@ -150,6 +154,43 @@ Theme colors update the globe immediately. Background station expansion stops
 after three consecutive attempts add no stations, including failed requests;
 reopening Radio Atlas allows expansion to try again.
 
+## TV channels
+
+Press `T` or use the Radio / TV buttons in the header to switch the globe,
+lists, search, and random tuning to live TV. The choice is remembered.
+Favorites and history hold stations and channels together; playing one queues
+the saved entries of the same kind.
+
+A channel plays in a small picture-in-picture `mpv` window in the bottom-right
+corner, pinned across workspaces. Press `Super+O` on it to tile it like a
+normal window. The panel, the bar, and Omarchy's media controls drive it the
+same way they drive radio. Radio and TV share one player: starting one stops
+the other.
+
+Channels come from [Famelack](https://famelack.com)'s public dataset. The
+catalog is downloaded once into `~/.cache/omarchy-radio-atlas/tv/` and
+refreshed in the background when it is a day old, so search, random tuning,
+and saved-channel refreshes run locally. Famelack does not publish
+coordinates, so channels are placed at country level.
+
+Set `FAMELACK_DATA_ROOT` to use another copy of the dataset with the same
+layout, for example `file:///path/to/tv`. Rows there may add `latitude`,
+`longitude`, `estimatedLocation`, and `isNsfw`: channels with valid coordinates
+are drawn at that place, and `isNsfw: true` adds an `nsfw` tag.
+
+Some graphics drivers make mpv's GPU video output fail on Wayland with a
+`wp_color_manager_v1` protocol error and no picture. When that error appears,
+the TV player restarts once with software video (`--vo=wlshm`) and remembers the
+choice in `~/.local/share/radio-atlas/software-video` until the driver or mpv
+version changes.
+
+The TV player keeps the network sandbox and proxy that radio uses. It does not
+run under radio's 1 GiB address-space cap, because video output needs more;
+its stream cache is limited to 200 MiB.
+
+TV support is adapted from
+[TV Atlas](https://github.com/dincercelik/omarchy-tv-atlas) by Dincer Celik.
+
 ## Audio outputs and AirPlay
 
 The speaker button next to the volume slider chooses where radio plays. It lists
@@ -224,6 +265,12 @@ see Troubleshooting below. Remote metadata and local JSON are
 size- and record-limited before they reach the shell. Radio Atlas still connects
 directly to third-party stations; HTTP streams are unencrypted. Only play
 stations you trust.
+
+TV channel data comes from [Famelack](https://github.com/famelack/famelack-data)
+(MIT). Radio Atlas sends its name and version as the HTTP user agent when it
+downloads the catalog, and nothing when a channel starts. Channel streams are
+third-party too, and YouTube channels are fetched by `yt-dlp` through the same
+proxy.
 
 Map geometry comes from public-domain Natural Earth data.
 

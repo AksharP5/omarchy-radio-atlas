@@ -32,6 +32,18 @@ Item {
   property var results: []
   property var favorites: []
   property var recent: []
+  // What the globe and lists show: radio stations or TV channels.
+  property string mediaSource: "radio"
+  readonly property bool tvSource: mediaSource === "tv"
+  readonly property string itemNoun: tvSource ? "channel" : "station"
+  readonly property string itemNounPlural: tvSource ? "channels" : "stations"
+  readonly property string sourceService: tvSource ? "Famelack" : "Radio Browser"
+  // The other source's globe stations, kept so switching back is instant.
+  property var parkedWorldStations: []
+  property bool sourceRestored: false
+  property bool sourceSavePending: false
+  property string fetchSource: "radio"
+  property string worldExpandSource: "radio"
   property string mode: "world"
   onModeChanged: if (mode !== "random") randomPlaybackPending = false
   property string activeCountryCode: ""
@@ -100,12 +112,14 @@ Item {
   property var pendingRecentRequest: null
 
   readonly property string fetchPath: decodeURIComponent(Qt.resolvedUrl("radio-fetch").toString().replace(/^file:\/\//, ""))
+  readonly property string tvFetchPath: decodeURIComponent(Qt.resolvedUrl("radio-tv-fetch").toString().replace(/^file:\/\//, ""))
+  readonly property string activeFetchPath: tvSource ? tvFetchPath : fetchPath
   readonly property string playerPath: decodeURIComponent(Qt.resolvedUrl("radio-player").toString().replace(/^file:\/\//, ""))
   readonly property string statePath: decodeURIComponent(Qt.resolvedUrl("radio-state").toString().replace(/^file:\/\//, ""))
   readonly property string runtimePath: Quickshell.env("XDG_RUNTIME_DIR") + "/omarchy-radio-atlas"
   readonly property string countryCachePath:
     (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache")
-      + "/omarchy-radio-atlas/countries"
+      + "/omarchy-radio-atlas" + (tvSource ? "/tv" : "") + "/countries"
   readonly property string statusPath: runtimePath + "/status.json"
   readonly property string playSelectionPath: runtimePath + "/play-selection.json"
   readonly property string favoriteSelectionPath: runtimePath + "/favorite-selection.json"
@@ -192,6 +206,7 @@ Item {
         { input: "ENTER", action: "Play selected station" },
         { input: "SPACE", action: "Play or pause" },
         { input: "R", action: "Tune randomly" },
+        { input: "T", action: "Switch radio and TV" },
         { input: "F", action: "Favorite selected station" },
         { input: "M", action: "Mute or unmute" },
         { input: "+ / -", action: "Change volume" },
@@ -390,7 +405,7 @@ Item {
     if (action === "random") randomPlaybackPending = true
     var nextValue = value || ""
     if (fetchProcess.running) {
-      if (fetchAction === action && fetchValue === nextValue) {
+      if (fetchSource === mediaSource && fetchAction === action && fetchValue === nextValue) {
         cancelPendingFetch()
         return
       }
@@ -401,13 +416,52 @@ Item {
       return
     }
     fetching = true
+    fetchSource = mediaSource
     fetchAction = action
     fetchValue = nextValue
     fetchError = ""
     fetchOutput = ""
     fetchStderr = ""
-    fetchProcess.command = nextValue ? [fetchPath, action, nextValue] : [fetchPath, action]
+    fetchProcess.command = nextValue ? [activeFetchPath, action, nextValue] : [activeFetchPath, action]
     fetchProcess.running = true
+  }
+
+  function setSource(next, restoring) {
+    var value = next === "tv" ? "tv" : "radio"
+    if (restoring !== true) sourceRestored = true
+    if (value === mediaSource) return
+    searchDebounce.stop()
+    cancelPendingFetch()
+    worldExpandTimer.stop()
+    if (worldExpandProcess.running) worldExpandProcess.running = false
+    var parked = parkedWorldStations
+    parkedWorldStations = worldStations
+    mediaSource = value
+    worldStations = parked
+    results = []
+    lastRandomUuid = ""
+    browsedCountryCode = ""
+    countryCacheLoaded = false
+    worldExpansionMisses = 0
+    if (restoring !== true) saveSource()
+    if (!opened) {
+      searchField.text = ""
+      setStationList("world", worldStations)
+      return
+    }
+    showWorld()
+    scheduleWorldExpansion(800)
+    keyCatcher.forceActiveFocus()
+  }
+
+  function saveSource() {
+    if (sourceProcess.running) {
+      sourceSavePending = true
+      return
+    }
+    sourceSavePending = false
+    sourceProcess.command = [statePath, "source", mediaSource]
+    sourceProcess.running = true
   }
 
   function showWorld(refresh) {
@@ -505,7 +559,7 @@ Item {
       if (typeof raw !== "string" || raw.length > 4194304)
         throw new Error("Country cache is too large")
       var stations = JSON.parse(raw)
-      if (!Array.isArray(stations) || stations.length > 25)
+      if (!Array.isArray(stations) || stations.length > (tvSource ? 500 : 25))
         throw new Error("Country cache is not a station list")
       for (var i = 0; i < stations.length; i++) {
         if (!stations[i] || stations[i].countryCode !== browsedCountryCode)
@@ -533,17 +587,25 @@ Item {
     var output = []
     var seen = ({})
 
+    var tv = tvSource
+    var pattern = tv ? /^[A-Za-z0-9_-]{8,64}$/ : /^[0-9A-Fa-f-]{20,64}$/
+
     function append(uuid) {
       var value = String(uuid || "")
-      if (!/^[0-9A-Fa-f-]{20,64}$/.test(value) || seen["$" + value]) return
+      if (!pattern.test(value) || seen["$" + value]) return
       seen["$" + value] = true
       output.push(value)
     }
 
-    append(playingStationUuid)
+    // Each source only knows its own ids.
+    function shown(station) {
+      return !!station && (station.kind === "tv") === tv
+    }
+
+    if (shown(playingStation)) append(playingStationUuid)
     append(lastRandomUuid)
     for (var i = 0; i < recent.length && output.length < 32; i++)
-      append(recent[i] && recent[i].uuid)
+      if (shown(recent[i])) append(recent[i].uuid)
     return output.join(",")
   }
 
@@ -817,6 +879,19 @@ Item {
     }
   }
 
+  // The saved source applies once, on the first read of the saved state.
+  function restoreSource(raw) {
+    if (sourceRestored) return
+    sourceRestored = true
+    var saved = "radio"
+    try {
+      if (JSON.parse(raw || "{}").source === "tv") saved = "tv"
+    } catch (error) {
+      return
+    }
+    setSource(saved, true)
+  }
+
   function isFavorite(uuid) {
     return RadioModel.indexByUuid(favorites, uuid) >= 0
   }
@@ -908,11 +983,13 @@ Item {
   function emptyStateText() {
     if (fetchError) return fetchError
     if (localError) return localError
-    if (mode === "favorites") return "No favorites yet · Select a station and press F"
+    if (mode === "favorites") return "No favorites yet · Select a " + itemNoun + " and press F"
     if (mode === "recent") return "No listening history yet"
-    if (mode === "search") return "No stations match “" + String(searchField.text || "").trim() + "”"
-    if (mode === "country") return "No working stations found in " + (activeCountryName || "this country")
-    return "No working stations found"
+    if (mode === "search")
+      return "No " + itemNounPlural + " match “" + String(searchField.text || "").trim() + "”"
+    if (mode === "country")
+      return "No working " + itemNounPlural + " found in " + (activeCountryName || "this country")
+    return "No working " + itemNounPlural + " found"
   }
 
   FileView {
@@ -1099,6 +1176,9 @@ Item {
           stations = null
         }
       }
+      // A fetch that finishes after the source was switched belongs to the other list.
+      var staleSource = root.fetchSource !== root.mediaSource
+      if (staleSource) stations = null
       if (root.fetchAction === "world" && stations !== null)
         root.worldStations = RadioModel.mergeStations(
           root.worldStations, stations, root.worldStationLimit)
@@ -1132,6 +1212,7 @@ Item {
         && (root.localStopStatusPending || root.randomPlayGeneration === root.playerGeneration())
       if (root.fetchAction === "random") root.randomPlaybackPending = false
       root.fetching = false
+      if (staleSource) return
       if (root.mode !== root.fetchAction) return
       if (root.fetchAction === "search"
           && String(searchField.text || "").trim() !== root.fetchValue) return
@@ -1139,8 +1220,8 @@ Item {
           && root.fetchValue !== root.browsedCountryCode) return
       if (exitCode !== 0) {
         root.fetchError = root.displayStations.length > 0
-          ? "Showing cached stations · Radio Browser is unavailable"
-          : "Radio Browser is unavailable · Try again shortly"
+          ? "Showing cached " + root.itemNounPlural + " · " + root.sourceService + " is unavailable"
+          : root.sourceService + " is unavailable · Try again shortly"
         return
       }
       if (stations === null) {
@@ -1179,6 +1260,10 @@ Item {
       var output = root.worldExpandOutput
       root.worldExpandOutput = ""
       if (!root.opened) return
+      if (root.worldExpandSource !== root.mediaSource) {
+        root.scheduleWorldExpansion(800)
+        return
+      }
       root.worldExpansionMisses += 1
       if (exitCode !== 0) {
         root.scheduleWorldExpansion(30000)
@@ -1209,6 +1294,12 @@ Item {
       if (root.mode === "world") root.setStationList("world", merged, true)
       root.scheduleWorldExpansion(1600)
     }
+  }
+
+  RadioProcess {
+    id: sourceProcess
+    command: []
+    onExited: if (root.sourceSavePending) root.saveSource()
   }
 
   RadioProcess {
@@ -1397,6 +1488,7 @@ Item {
           var mutationError = root.localError === "Favorite could not be updated"
             || root.localError === "Listening history could not be updated" ? root.localError : ""
           root.applyLocalState(output)
+          root.restoreSource(output)
           if (mutationError && !root.localError) root.localError = mutationError
           root.refreshLocalSelection()
         } else {
@@ -1460,7 +1552,8 @@ Item {
       if (!root.opened || worldExpandProcess.running
           || root.worldStations.length >= root.worldStationLimit) return
       root.worldExpandOutput = ""
-      worldExpandProcess.command = [root.fetchPath, "world-more"]
+      root.worldExpandSource = root.mediaSource
+      worldExpandProcess.command = [root.activeFetchPath, "world-more"]
       worldExpandProcess.running = true
     }
   }
@@ -1492,6 +1585,8 @@ Item {
     registerWindowSetup()
     statusInitProcess.command = [playerPath, "status"]
     statusInitProcess.running = true
+    // Restore the saved source before the first open decides what to fetch.
+    loadState()
   }
 
   Connections {
@@ -1580,6 +1675,9 @@ Item {
         } else if (event.key === Qt.Key_R) {
           root.tuneRandom()
           event.accepted = true
+        } else if (event.key === Qt.Key_T) {
+          root.setSource(root.tvSource ? "radio" : "tv")
+          event.accepted = true
         } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
           root.changePlayerVolume(5)
           event.accepted = true
@@ -1638,7 +1736,8 @@ Item {
           anchors.rightMargin: Style.spacing.sm
           anchors.verticalCenter: parent.verticalCenter
           width: Math.min(Style.space(330), card.width * 0.32)
-          placeholderText: "Search station, country, or genre"
+          placeholderText: root.tvSource ? "Search channel, country, or category"
+            : "Search station, country, or genre"
           maximumLength: 128
           foreground: root.foreground
           accent: root.accent
@@ -1749,6 +1848,58 @@ Item {
             onPointerMoved: root.keyboardSelectionVisible = false
             onStationActivated: function(station) { root.activateMapStation(station) }
             onCountryActivated: function(code, name) { root.browseCountry(code, name) }
+          }
+
+          Rectangle {
+            id: sourceSwitch
+            anchors.left: parent.left
+            anchors.leftMargin: root.overlaySideInset
+            anchors.top: parent.top
+            anchors.topMargin: root.overlayInset
+            width: sourceRow.implicitWidth + 2
+            height: sourceRow.implicitHeight + 2
+            radius: Style.cornerRadius
+            color: root.background
+            border.color: root.faint
+            border.width: 1
+            z: 2
+
+            Accessible.role: Accessible.Pane
+            Accessible.name: "Radio or TV"
+
+            // Keep clicks on the switch from reaching stations underneath.
+            MouseArea {
+              anchors.fill: parent
+              acceptedButtons: Qt.LeftButton
+            }
+
+            Row {
+              id: sourceRow
+              anchors.centerIn: parent
+
+              Button {
+                id: radioSourceButton
+                text: "Radio"
+                tooltipText: "Show radio stations (T)"
+                selected: !root.tvSource
+                focusable: true
+                foreground: root.foreground
+                accent: root.accent
+                fontSize: Style.font.caption
+                onClicked: root.setSource("radio")
+              }
+              Button {
+                id: tvSourceButton
+                text: "TV"
+                tooltipText: "Show TV channels (T)"
+                selected: root.tvSource
+                focusable: true
+                foreground: root.foreground
+                accent: root.accent
+                fontSize: Style.font.caption
+                onClicked: root.setSource("tv")
+              }
+            }
           }
 
           Rectangle {
@@ -2269,7 +2420,9 @@ Item {
                 : root.streamError ? root.streamError + " · Play to retry, or Next"
                 : (!root.playerRunning ? "Choose a signal to begin"
                 : (root.playerStopped ? "Stopped" : root.playerPaused ? "Paused" : "Live")
-                  + (root.playlistCount > 1 ? " · " + root.playlistCount + " stations queued" : ""))
+                  + (root.playlistCount > 1 ? " · " + root.playlistCount
+                    + (root.playingStation && root.playingStation.kind === "tv"
+                      ? " channels queued" : " stations queued") : ""))
               textFormat: Text.PlainText
               color: root.playerError || root.streamError ? root.urgent : root.dim
               font.family: Style.font.menuFamily

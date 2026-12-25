@@ -9,6 +9,8 @@ state_dir="$data_root/radio-atlas"
 state_file="$state_dir/state.json"
 state_lock="$state_dir/state.lock"
 max_json_bytes=4194304
+# Radio Browser UUIDs and Famelack channel ids.
+id_regex='^[A-Za-z0-9_-]{8,64}$'
 install -d -m 700 "$runtime_dir" "$state_dir"
 
 exec 9>"$state_lock"
@@ -64,7 +66,8 @@ ensure_runtime_data() {
 find_runtime_station() {
   local uuid=$1
   local source station
-  local -a sources=("$runtime_dir/playlist.json" "$runtime_dir/results.json" "$runtime_dir/world.json")
+  local -a sources=("$runtime_dir/playlist.json" "$runtime_dir/results.json" "$runtime_dir/world.json"
+    "$runtime_dir/tv/results.json" "$runtime_dir/tv/world.json")
   if [[ $2 == favorite-selection ]]; then
     sources=("$runtime_dir/favorite-selection.json" "${sources[@]}")
   elif [[ $2 == played-selection ]]; then
@@ -138,10 +141,25 @@ write_output() {
   mv "$temporary" "$state_file"
 }
 
+# The source the panel shows: radio stations or TV channels.
+write_source() {
+  local source=$1
+  [[ $source == radio || $source == tv ]] || { echo 'Invalid source' >&2; exit 2; }
+  local temporary
+  temporary=$(mktemp "$state_dir/state.XXXXXX")
+  jq -c --arg source "$source" '.source = $source' "$state_file" > "$temporary"
+  if ! file_within_limit "$temporary"; then
+    rm -f "$temporary"
+    echo 'Radio Atlas could not save the source safely' >&2
+    return 4
+  fi
+  mv "$temporary" "$state_file"
+}
+
 action=${1:-get}
 if [[ $action == played ]]; then
   uuid=${2:-}
-  [[ $uuid =~ ^[0-9A-Fa-f-]{20,}$ ]] || { echo 'Invalid station id' >&2; exit 2; }
+  [[ $uuid =~ $id_regex ]] || { echo 'Invalid station id' >&2; exit 2; }
   played_source=played
   case ${3:-} in
     selection) played_source=played-selection ;;
@@ -159,7 +177,7 @@ case "$action" in
   favorite)
     ensure_runtime_data
     uuid=${2:-}
-    [[ $uuid =~ ^[0-9A-Fa-f-]{20,}$ ]] || { echo 'Invalid station id' >&2; exit 2; }
+    [[ $uuid =~ $id_regex ]] || { echo 'Invalid station id' >&2; exit 2; }
     favorite_source=favorite
     case ${3:-} in
       selection) favorite_source=favorite-selection ;;
@@ -187,6 +205,9 @@ case "$action" in
     ;;
   output)
     write_output "${2:-}"
+    ;;
+  source)
+    write_source "${2:-}"
     ;;
   *)
     echo "Unknown action: $action" >&2
