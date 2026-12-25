@@ -947,6 +947,7 @@ Item {
           ? (tooltip.landing ? "Landed near · " : "") + tooltip.station.name
             + (!tooltip.landing && tooltip.station.estimatedLocation === true
               ? " · Approximate location" : "")
+            + (tooltip.station.isDown === true ? " · Down" : "")
           : ""
         textFormat: Text.PlainText
         color: root.textColor

@@ -162,6 +162,30 @@ assert.equal(model.stationDetails({ countryCode: "DE", codec: "MP3", bitrate: 12
   "DE · MP3 · 128 kbps · rock · pop")
 assert.equal(model.stationDetails({ countryCode: "CN", codec: " ", bitrate: 0, tags: " , news" }, 2), "CN · news")
 assert.equal(model.stationDetails({ tags: "" }, 2), "")
+assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", isDown: true, downSince: "2026-12-25" }),
+  "Down since 2026-12-25 · DE · MP3")
+assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", isDown: true }), "Down · DE · MP3")
+assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", isDown: "true", downSince: "2026-12-25" }),
+  "DE · MP3")
+{
+  const a = "11111111-1234-1234-1234-123456789abc"
+  const b = "22222222-1234-1234-1234-123456789abc"
+  // Only ids the directory can look up are asked about, each once, within the lookup limit.
+  assert.equal(model.savedStationLookup([{ uuid: a }, { uuid: "not an id" }, { uuid: b }, { uuid: a }, null]),
+    a + "," + b)
+  assert.equal(model.savedStationLookup([]), "")
+  const many = Array.from({ length: 300 }, (_, i) => ({ uuid: String(i).padStart(8, "0") + "-1234-1234-1234-123456789abc" }))
+  const lookup = model.savedStationLookup(many)
+  assert.ok(lookup.length <= 4096 && lookup.split(",").length > 100)
+  // A saved copy never decides whether a station is down; only the latest check does.
+  const saved = [{ uuid: a, name: "A", isDown: true, downSince: "2026-01-01" }, { uuid: b, name: "B" }]
+  const status = model.downStatus([{ uuid: b, isDown: true, downSince: "2026-12-20" }, { uuid: a }])
+  const marked = model.withDownStatus(saved, status)
+  assert.deepEqual(JSON.parse(JSON.stringify(marked)),
+    [{ uuid: a, name: "A" }, { uuid: b, name: "B", isDown: true, downSince: "2026-12-20" }])
+  assert.equal(saved[0].isDown, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(model.withDownStatus(saved, {}))), [{ uuid: a, name: "A" }, { uuid: b, name: "B" }])
+}
 
 function track(title, station) {
   const parts = model.trackParts(title, station)
