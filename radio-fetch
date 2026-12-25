@@ -82,7 +82,14 @@ normalize='def number_or_null: try tonumber catch null;
     clicks: ((.clickcount // 0) | number_or_null // 0),
     latitude: ((.geo_lat // null) | number_or_null),
     longitude: ((.geo_long // null) | number_or_null)
-  })
+  } + (
+    # Listings hide stations whose last check failed, so only a lookup of saved
+    # stations can report one. The date is when the directory last heard it play.
+    if (.lastcheckok | number_or_null) == 0 then {isDown: true}
+      + (((.lastcheckoktime_iso8601 // .lastcheckoktime // "") | if type == "string" then .[0:10] else "" end)
+        as $since
+        | if $since | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then {downSince: $since} else {} end)
+    else {} end))
   | map(select(
       .uuid != ""
       and (.url | test("^https?://"; "i"))

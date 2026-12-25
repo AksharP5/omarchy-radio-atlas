@@ -111,9 +111,12 @@ Item {
   readonly property string favoriteSelectionPath: runtimePath + "/favorite-selection.json"
   readonly property string historySelectionPath: runtimePath + "/history-selection.json"
 
+  // Saved stations that failed the directory's last check, by id.
+  property var savedDown: ({})
+  property string downCheckOutput: ""
   readonly property var displayStations: mode === "favorites"
-    ? favorites
-    : (mode === "recent" ? recent : results)
+    ? RadioModel.withDownStatus(favorites, savedDown)
+    : (mode === "recent" ? RadioModel.withDownStatus(recent, savedDown) : results)
   readonly property var currentGeoStations:
     RadioModel.mergeGeoStations(worldStations, displayStations, countries)
   readonly property string playingStationName: playingStation
@@ -421,6 +424,18 @@ Item {
     if (refresh !== false) startFetch("world", "")
   }
 
+  // Listings leave out stations that stopped playing, so a saved one is the
+  // only kind that can have gone quiet. Ask about the list being shown.
+  function checkSavedStations() {
+    if (mode !== "favorites" && mode !== "recent") return
+    if (downCheckProcess.running) return
+    var lookup = RadioModel.savedStationLookup(mode === "favorites" ? favorites : recent)
+    if (!lookup) return
+    downCheckOutput = ""
+    downCheckProcess.command = [fetchPath, "resolve", lookup]
+    downCheckProcess.running = true
+  }
+
   function showFavorites() {
     searchDebounce.stop()
     cancelPendingFetch()
@@ -430,6 +445,7 @@ Item {
     fetchError = ""
     localError = ""
     setSelection(favorites.length > 0 ? 0 : -1)
+    checkSavedStations()
   }
 
   function showRecent() {
@@ -441,6 +457,7 @@ Item {
     fetchError = ""
     localError = ""
     setSelection(recent.length > 0 ? 0 : -1)
+    checkSavedStations()
   }
 
   function previewSearch(text) {
@@ -1165,6 +1182,26 @@ Item {
         }
       }
 
+    }
+  }
+
+  RadioProcess {
+    id: downCheckProcess
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.downCheckOutput = text
+    }
+    onExited: function(exitCode) {
+      var output = root.downCheckOutput
+      root.downCheckOutput = ""
+      // A failed lookup says nothing either way, so keep what was known.
+      if (exitCode !== 0) return
+      try {
+        var checked = JSON.parse(output || "[]")
+        if (Array.isArray(checked)) root.savedDown = RadioModel.downStatus(checked)
+      } catch (error) {
+      }
     }
   }
 
@@ -2052,7 +2089,7 @@ Item {
                 text: RadioModel.cleanText(stationRow.modelData.name)
                 horizontalAlignment: Text.AlignLeft
                 textFormat: Text.PlainText
-                color: root.foreground
+                color: stationRow.modelData.isDown === true ? root.dim : root.foreground
                 font.family: Style.font.menuFamily
                 font.pixelSize: Style.font.body
                 font.bold: root.playingStationUuid === stationRow.modelData.uuid
