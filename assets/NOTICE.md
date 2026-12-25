@@ -9,7 +9,10 @@ parent country. Natural Earth data is in the public domain.
 
 - `countries.json` is the detailed map. Geometry comes from the 1:50m dataset,
   simplified topologically with mapshaper (`keep-shapes`, 15% of vertices) so
-  shared borders stay aligned. The globe draws it once zoomed in.
+  shared borders stay aligned. Where that would leave a town of 50,000 or more in
+  the sea or across a border, `tools/restore-coast.mjs` puts the original outline
+  back. Towns come from GeoNames (https://www.geonames.org, CC BY 4.0). The globe
+  draws this map once zoomed in.
 - `countries-world.json` is the world-view map. Geometry is the 1:110m dataset
   as published, rounded to 0.01 degrees. Places too small to appear at 1:110m,
   mostly islands, use their 1:50m geometry. The globe draws it at world zoom.

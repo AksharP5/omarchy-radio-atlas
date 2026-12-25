@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Rebuild the country maps from Natural Earth Admin 0 data.
 #
-# Requires curl, jq and mapshaper (npx is used when mapshaper is not on PATH).
+# Requires curl, jq, node, unzip and mapshaper (npx is used when mapshaper is not
+# on PATH). GeoNames towns decide which parts of the coast keep their detail.
 # Both maps hold every country and territory with an ISO code in the 1:50m
 # data. A territory with its own code (Reunion, Guadeloupe, Svalbard) is its own
 # feature, taken from the map units data and cut out of its parent country.
 #   assets/countries.json        detailed map: 1:50m geometry, simplified
-#                                topologically so shared borders stay aligned
+#                                topologically so shared borders stay aligned,
+#                                with full detail where a town would otherwise
+#                                end up in the sea or across a border
 #   assets/countries-world.json  world-view map: 1:110m geometry as published,
 #                                plus 1:50m geometry for places too small to
 #                                appear at 1:110m
@@ -14,6 +17,7 @@ set -euo pipefail
 
 version=${NATURAL_EARTH_VERSION:-v5.1.2}
 detail=${DETAIL_KEEP:-15%}
+town_population=${TOWN_POPULATION:-50000}
 world_extra=${WORLD_EXTRA_KEEP:-10%}
 project_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
@@ -24,6 +28,10 @@ for scale in 50m 110m; do
   curl -fsSL -o "$work/ne_$scale.geojson" "$base/ne_${scale}_admin_0_countries.geojson"
   curl -fsSL -o "$work/ne_${scale}_units.geojson" "$base/ne_${scale}_admin_0_map_units.geojson"
 done
+
+curl -fsSL -o "$work/towns.zip" https://download.geonames.org/export/dump/cities15000.zip
+unzip -p "$work/towns.zip" cities15000.txt \
+  | awk -F '\t' -v least="$town_population" '$15 >= least { print $6 "\t" $5 }' > "$work/towns.tsv"
 
 if command -v mapshaper >/dev/null 2>&1; then mapshaper=(mapshaper); else mapshaper=(npx --yes mapshaper); fi
 
@@ -97,6 +105,8 @@ jq -c --slurpfile world "$work/world.geojson" '
   | .features |= map(.properties.small = (.properties.code as $code | $present | index($code) | not))' \
   "$work/detail.geojson" > "$work/detail-marked.geojson"
 build "$work/detail-marked.geojson" "small ? '100%' : '$detail'" 0.0001 "$project_dir/assets/countries.json" islands
+node "$project_dir/tools/restore-coast.mjs" "$work/detail-marked.geojson" \
+  "$project_dir/assets/countries.json" "$work/towns.tsv" 0.0001
 
 # They join the world-view map with a coarse 1:50m outline, since they cover a
 # few pixels at world zoom, and come last so they sit on top of a 1:110m

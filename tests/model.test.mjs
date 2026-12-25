@@ -487,6 +487,14 @@ for (const [code, latitude, longitude] of [
   assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} island at ${latitude},${longitude}`)
 }
 
+// Simplifying must not push coastal cities into the sea.
+for (const [code, latitude, longitude, city] of [
+  ["US", 40.65, -73.95, "Brooklyn"], ["US", 40.68, -73.84, "Queens"], ["SN", 14.71, -17.45, "Dakar"],
+  ["TR", 41.02, 28.96, "Istanbul"], ["BR", -12.95, -38.45, "Salvador"], ["GN", 9.56, -13.65, "Conakry"]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${city} is on land`)
+}
+
 for (const name of ["countries.json", "countries-world.json"]) {
   const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
   const rings = []
