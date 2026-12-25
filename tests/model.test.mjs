@@ -302,6 +302,47 @@ assert.notDeepEqual(
   [estimatedStations[0].latitude, estimatedStations[0].longitude],
   [estimatedStations[1].latitude, estimatedStations[1].longitude]
 )
+
+// Coordinates far out at sea, nowhere near the listed country, are not believed.
+const otherLand = {
+  properties: { code: "YY", name: "Otherland" },
+  geometry: {
+    type: "Polygon",
+    coordinates: [[[100, -10], [110, -10], [110, 0], [100, 0], [100, -10]]]
+  }
+}
+const strandedCountries = [estimatedCountries[0], otherLand]
+const placed = model.mergeGeoStations([], [
+  { uuid: "at-sea", countryCode: "ZZ", latitude: 18.8, longitude: -38.9 },
+  { uuid: "offshore", countryCode: "ZZ", latitude: 19, longitude: 9 },
+  { uuid: "abroad", countryCode: "ZZ", latitude: -5, longitude: 105 },
+  { uuid: "home", countryCode: "ZZ", latitude: 25, longitude: 15 },
+  { uuid: "unmapped", countryCode: "QQ", latitude: 18.8, longitude: -38.9 },
+  { uuid: "uncoded", latitude: 18.8, longitude: -38.9 }
+], strandedCountries)
+const placedAt = Object.fromEntries(
+  Array.from(placed, station => [station.uuid, station])
+)
+assert.equal(placed.length, 6)
+assert.equal(placedAt["at-sea"].estimatedLocation, true)
+assert.equal(placedAt["at-sea"].latitude >= 20 && placedAt["at-sea"].latitude <= 30, true)
+assert.equal(placedAt["at-sea"].longitude >= 10 && placedAt["at-sea"].longitude <= 20, true)
+for (const uuid of ["offshore", "abroad", "home", "unmapped", "uncoded"]) {
+  assert.equal(placedAt[uuid].estimatedLocation, undefined, uuid)
+}
+assert.deepEqual([placedAt.offshore.latitude, placedAt.offshore.longitude], [19, 9])
+assert.deepEqual([placedAt.abroad.latitude, placedAt.abroad.longitude], [-5, 105])
+
+// The listing that prompted this: marked Germany, placed in the mid-Atlantic.
+const strandedGerman = model.mergeGeoStations([], [
+  { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982 },
+  { uuid: "azores", countryCode: "PT", latitude: 37.78, longitude: -25.5 },
+  { uuid: "madeira", countryCode: "PT", latitude: 32.65, longitude: -16.91 }
+], countries)
+assert.equal(strandedGerman[0].estimatedLocation, true)
+assert.equal(model.countryAt(countries, strandedGerman[0].latitude, strandedGerman[0].longitude).code, "DE")
+assert.equal(strandedGerman[1].estimatedLocation, undefined)
+assert.equal(strandedGerman[2].estimatedLocation, undefined)
 assert.deepEqual(
   Array.from(model.mergeGeoStations([], missingLocations, estimatedCountries), station => [station.latitude, station.longitude]),
   Array.from(estimatedStations, station => [station.latitude, station.longitude])

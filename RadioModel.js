@@ -498,12 +498,103 @@ function nearestVisibleStation(stations, centreLatitude, centreLongitude, exclud
   return preferred || nearest
 }
 
+// Listed coordinates are sometimes far out at sea while the listing names a
+// country. A point this far from that country, with no mapped land nearby, is
+// treated as a mistake and the station is placed inside its country instead.
+var strandedDistance = 2000
+var strandedShore = 300
+var strandedFeatures = null
+var strandedOutlines = ({})
+var strandedResults = ({})
+
+function outlinePoints(features, code) {
+  var points = []
+  var box = [180, 90, -180, -90]
+  for (var i = 0; i < features.length; i++) {
+    var feature = features[i]
+    if (!feature || !feature.geometry || !feature.properties) continue
+    if (code !== null && String(feature.properties.code || "").toUpperCase() !== code) continue
+    var geometry = feature.geometry
+    var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
+    if (!Array.isArray(polygons)) continue
+    for (var p = 0; p < polygons.length; p++) {
+      var ring = polygons[p] && polygons[p][0]
+      if (!Array.isArray(ring)) continue
+      for (var n = 0; n < ring.length; n++) {
+        var longitude = Number(ring[n][0])
+        var latitude = Number(ring[n][1])
+        if (!isFinite(longitude) || !isFinite(latitude)) continue
+        box[0] = Math.min(box[0], longitude)
+        box[1] = Math.min(box[1], latitude)
+        box[2] = Math.max(box[2], longitude)
+        box[3] = Math.max(box[3], latitude)
+        points.push(latitude * radians, longitude * radians, Math.cos(latitude * radians))
+      }
+    }
+  }
+  return { points: points, box: box }
+}
+
+function countryOutline(features, code) {
+  if (strandedFeatures !== features) {
+    strandedFeatures = features
+    strandedOutlines = ({})
+    strandedResults = ({})
+  }
+  var cacheKey = code === null ? "*" : "$" + code
+  if (strandedOutlines[cacheKey] === undefined)
+    strandedOutlines[cacheKey] = outlinePoints(features, code)
+  return strandedOutlines[cacheKey]
+}
+
+function outlineWithin(points, latitude, longitude, distance) {
+  var phi = latitude * radians
+  var lambda = longitude * radians
+  var cosPhi = Math.cos(phi)
+  var limit = Math.sin(distance / 12742)
+  limit *= limit
+  for (var i = 0; i < points.length; i += 3) {
+    var sinLatitude = Math.sin((points[i] - phi) / 2)
+    var sinLongitude = Math.sin((points[i + 1] - lambda) / 2)
+    if (sinLatitude * sinLatitude + cosPhi * points[i + 2] * sinLongitude * sinLongitude <= limit)
+      return true
+  }
+  return false
+}
+
+function strandedLocation(features, code, latitude, longitude) {
+  if (!Array.isArray(features)) return false
+  var wanted = String(code || "").toUpperCase()
+  latitude = Number(latitude)
+  longitude = Number(longitude)
+  if (!wanted || !isFinite(latitude) || !isFinite(longitude)) return false
+
+  var outline = countryOutline(features, wanted)
+  if (!outline.points.length) return false
+  var box = outline.box
+  if (longitude >= box[0] && longitude <= box[2] && latitude >= box[1] && latitude <= box[3])
+    return false
+
+  var cacheKey = wanted + ":" + latitude + ":" + longitude
+  if (strandedResults[cacheKey] === undefined) {
+    strandedResults[cacheKey] = !outlineWithin(outline.points, latitude, longitude, strandedDistance)
+      && countryAt(features, latitude, longitude) === null
+      && !outlineWithin(countryOutline(features, null).points, latitude, longitude, strandedShore)
+  }
+  return strandedResults[cacheKey]
+}
+
 function mergeGeoStations(primary, secondary, countries) {
   var rows = mergeStations(primary, secondary, 5500)
   var output = []
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
-    if (row.latitude === null || row.longitude === null) {
+    var missing = row.latitude === null || row.longitude === null
+    if (!missing && strandedLocation(countries, row.countryCode, row.latitude, row.longitude)) {
+      // Keep the listed point when the country has no shape to fall back on.
+      missing = estimatedCountryLocation(countries, row.countryCode, row.uuid) !== null
+    }
+    if (missing) {
       var estimate = estimatedCountryLocation(countries, row.countryCode, row.uuid)
       if (!estimate) continue
       var estimated = ({})
