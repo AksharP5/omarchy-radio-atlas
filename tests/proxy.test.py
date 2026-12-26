@@ -183,15 +183,16 @@ class ProxyTests(unittest.TestCase):
                     self.assertEqual(error.exception.status, b"403 Forbidden")
                     upstream.assert_not_called()
 
-    def test_excessive_dns_answers_are_rejected_before_route_checks(self):
+    def test_only_the_first_dns_answers_are_checked_and_used(self):
         answers = self.resolve(*(f"93.184.216.{index}" for index in range(1, 18)))
         with (
             patch.object(radio_proxy.socket, "getaddrinfo", return_value=answers),
             patch.object(radio_proxy, "route_is_local", return_value=False) as route_check,
         ):
-            with self.assertRaises(radio_proxy.ProxyError):
-                radio_proxy.public_endpoints("station.example", 80)
+            endpoints = radio_proxy.public_endpoints("station.example", 80)
         self.assertEqual(route_check.call_count, radio_proxy.MAX_RESOLVED_ENDPOINTS)
+        self.assertEqual([endpoint[3][0] for endpoint in endpoints],
+                         [f"93.184.216.{index}" for index in range(1, 17)])
 
     def test_effectively_local_public_destination_is_rejected(self):
         for address in ("2001:4860:4860::8888", "64:ff9b::808:808"):
