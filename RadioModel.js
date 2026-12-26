@@ -679,7 +679,10 @@ function joinParts(parts) {
 
 function stationMeta(station) {
   if (!station) return ""
-  return joinParts([station.countryCode, station.codec,
+  var down = station.isDown === true
+    ? (/^\d{4}-\d{2}-\d{2}$/.test(String(station.downSince || "")) ? "Down since " + station.downSince : "Down")
+    : ""
+  return joinParts([down, station.countryCode, station.codec,
     Number(station.bitrate) > 0 ? Number(station.bitrate) + " kbps" : ""])
 }
 
@@ -687,6 +690,56 @@ function stationDetails(station, tagLimit) {
   if (!station) return ""
   var tags = compactTags(station.tags, tagLimit)
   return joinParts([stationMeta(station)].concat(tags ? tags.split(" · ") : []))
+}
+
+// The ids of saved stations, as one directory lookup: each once, and no longer
+// than the helper accepts.
+function savedStationLookup(stations) {
+  var rows = Array.isArray(stations) ? stations : []
+  var seen = ({})
+  var ids = []
+  var length = 0
+  for (var i = 0; i < rows.length; i++) {
+    var uuid = rows[i] && typeof rows[i].uuid === "string" ? rows[i].uuid : ""
+    if (!/^[0-9A-Fa-f-]{20,64}$/.test(uuid) || seen[uuid]) continue
+    if (length + uuid.length + (ids.length > 0 ? 1 : 0) > 4096) break
+    seen[uuid] = true
+    length += uuid.length + (ids.length > 0 ? 1 : 0)
+    ids.push(uuid)
+  }
+  return ids.join(",")
+}
+
+// Which looked-up stations failed their last check, by id.
+function downStatus(stations) {
+  var rows = Array.isArray(stations) ? stations : []
+  var status = ({})
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (!row || typeof row.uuid !== "string" || row.isDown !== true) continue
+    status[row.uuid] = typeof row.downSince === "string" ? row.downSince : ""
+  }
+  return status
+}
+
+// Saved stations with the latest check applied. A saved copy never decides
+// whether a station is down, so a station that came back loses the mark.
+function withDownStatus(stations, status) {
+  var rows = Array.isArray(stations) ? stations : []
+  var known = status || ({})
+  var marked = []
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (!row) continue
+    var copy = ({})
+    for (var key in row) if (key !== "isDown" && key !== "downSince") copy[key] = row[key]
+    if (known[row.uuid] !== undefined) {
+      copy.isDown = true
+      if (known[row.uuid]) copy.downSince = known[row.uuid]
+    }
+    marked.push(copy)
+  }
+  return marked
 }
 
 function indexByUuid(stations, uuid) {
