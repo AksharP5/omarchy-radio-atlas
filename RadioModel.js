@@ -501,6 +501,8 @@ function nearestVisibleStation(stations, centreLatitude, centreLongitude, exclud
 // Listed coordinates are sometimes far out at sea while the listing names a
 // country. A point this far from that country, with no mapped land nearby, is
 // treated as a mistake and the station is placed inside its country instead.
+// The map lacks many small islands, so a row that radio-place has checked
+// against its town index ("locationChecked": true) is left to that judgement.
 var strandedDistance = 2000
 var strandedShore = 300
 var strandedFeatures = null
@@ -617,7 +619,8 @@ function mergeGeoStations(primary, secondary, countries) {
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
     var missing = row.latitude === null || row.longitude === null
-    if (!missing && strandedLocation(countries, row.countryCode, row.latitude, row.longitude)) {
+    if (!missing && row.locationChecked !== true
+        && strandedLocation(countries, row.countryCode, row.latitude, row.longitude)) {
       // Keep the listed point when the country has no shape to fall back on.
       missing = estimatedCountryLocation(countries, row.countryCode, row.uuid) !== null
     }

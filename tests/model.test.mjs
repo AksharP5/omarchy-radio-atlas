@@ -344,6 +344,30 @@ assert.equal(model.countryAt(countries, strandedGerman[0].latitude, strandedGerm
 assert.equal(strandedGerman[1].estimatedLocation, undefined)
 assert.equal(strandedGerman[2].estimatedLocation, undefined)
 
+// The bundled map lacks many small islands. A dot that radio-place found among
+// the towns of its country is left where it is; without that mark, only the map
+// decides: on a map without these islands, each of them is moved when unmarked.
+{
+  const islands = [
+    { uuid: "easter-island", countryCode: "CL", latitude: -27.1497, longitude: -109.4249 },
+    { uuid: "guam", countryCode: "US", latitude: 13.4757, longitude: 144.7489 },
+    { uuid: "saipan", countryCode: "US", latitude: 15.185, longitude: 145.7467 },
+    { uuid: "pago-pago", countryCode: "US", latitude: -14.2781, longitude: -170.7025 },
+    { uuid: "diego-garcia", countryCode: "GB", latitude: -7.3133, longitude: 72.4111 },
+    { uuid: "bermuda", countryCode: "GB", latitude: 32.2949, longitude: -64.7814 }
+  ]
+  const checked = model.mergeGeoStations([], islands.map(row => Object.assign({ locationChecked: true }, row)), countries)
+  for (let i = 0; i < islands.length; i++) {
+    assert.equal(checked[i].estimatedLocation, undefined, islands[i].uuid)
+    assert.deepEqual([checked[i].latitude, checked[i].longitude], [islands[i].latitude, islands[i].longitude])
+  }
+  const unproven = model.mergeGeoStations([], [
+    { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982,
+      locationChecked: "yes" }
+  ], countries)
+  assert.equal(unproven[0].estimatedLocation, true, "only true counts as checked")
+}
+
 // The coast is its edges, not only its corners: a point 234 km from the middle
 // of a long edge, but more than 300 km from every corner, is near the coast.
 {
