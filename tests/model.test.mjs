@@ -343,6 +343,45 @@ assert.equal(strandedGerman[0].estimatedLocation, true)
 assert.equal(model.countryAt(countries, strandedGerman[0].latitude, strandedGerman[0].longitude).code, "DE")
 assert.equal(strandedGerman[1].estimatedLocation, undefined)
 assert.equal(strandedGerman[2].estimatedLocation, undefined)
+
+// The coast is its edges, not only its corners: a point 234 km from the middle
+// of a long edge, but more than 300 km from every corner, is near the coast.
+{
+  const longEdge = {
+    properties: { code: "WW", name: "Long Edge Island" },
+    geometry: { type: "Polygon", coordinates: [[[-60, -40], [-50, -40], [-55, -41], [-60, -40]]] }
+  }
+  const nearEdge = model.mergeGeoStations([], [
+    { uuid: "near-edge", countryCode: "ZZ", latitude: -38, longitude: -55 },
+    { uuid: "far-from-edge", countryCode: "ZZ", latitude: -36, longitude: -55 }
+  ], [estimatedCountries[0], longEdge])
+  assert.equal(nearEdge[0].estimatedLocation, undefined, "within 300 km of an edge")
+  assert.deepEqual([nearEdge[0].latitude, nearEdge[0].longitude], [-38, -55])
+  assert.equal(nearEdge[1].estimatedLocation, true, "more than 300 km from every edge")
+}
+
+// Russia's bounding box spans every longitude, so it says nothing about how
+// near a point is. Countries across the antimeridian keep nearby points.
+{
+  const across = model.mergeGeoStations([], [
+    { uuid: "somali-coast", countryCode: "DE", latitude: 2.1, longitude: 49.4 },
+    { uuid: "north-pacific", countryCode: "RU", latitude: 45, longitude: -150 },
+    { uuid: "equatorial-pacific", countryCode: "US", latitude: 0, longitude: -140 },
+    { uuid: "vanua-levu", countryCode: "FJ", latitude: -16.6, longitude: -179.95 },
+    { uuid: "lau", countryCode: "FJ", latitude: -18, longitude: -175 },
+    { uuid: "bering-sea", countryCode: "RU", latitude: 60, longitude: 179 },
+    { uuid: "aleutians", countryCode: "US", latitude: 52, longitude: 178.5 },
+    { uuid: "midway", countryCode: "US", latitude: 20, longitude: -175 }
+  ], countries)
+  const acrossAt = Object.fromEntries(Array.from(across, station => [station.uuid, station]))
+  for (const uuid of ["north-pacific", "equatorial-pacific"]) {
+    assert.equal(acrossAt[uuid].estimatedLocation, true, uuid)
+    assert.equal(model.countryAt(countries, acrossAt[uuid].latitude, acrossAt[uuid].longitude)?.code,
+      acrossAt[uuid].countryCode, uuid)
+  }
+  for (const uuid of ["somali-coast", "vanua-levu", "lau", "bering-sea", "aleutians", "midway"])
+    assert.equal(acrossAt[uuid].estimatedLocation, undefined, uuid)
+}
 assert.deepEqual(
   Array.from(model.mergeGeoStations([], missingLocations, estimatedCountries), station => [station.latitude, station.longitude]),
   Array.from(estimatedStations, station => [station.latitude, station.longitude])

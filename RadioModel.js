@@ -507,9 +507,11 @@ var strandedFeatures = null
 var strandedOutlines = ({})
 var strandedResults = ({})
 
+// An outline as unit vectors: the corners, and for each edge the pole of its
+// great circle plus two vectors bounding the lune that holds the edge.
 function outlinePoints(features, code) {
-  var points = []
-  var box = [180, 90, -180, -90]
+  var corners = []
+  var edges = []
   for (var i = 0; i < features.length; i++) {
     var feature = features[i]
     if (!feature || !feature.geometry || !feature.properties) continue
@@ -520,19 +522,34 @@ function outlinePoints(features, code) {
     for (var p = 0; p < polygons.length; p++) {
       var ring = polygons[p] && polygons[p][0]
       if (!Array.isArray(ring)) continue
+      var previous = null
       for (var n = 0; n < ring.length; n++) {
-        var longitude = Number(ring[n][0])
-        var latitude = Number(ring[n][1])
+        var longitude = Number(ring[n][0]) * radians
+        var latitude = Number(ring[n][1]) * radians
         if (!isFinite(longitude) || !isFinite(latitude)) continue
-        box[0] = Math.min(box[0], longitude)
-        box[1] = Math.min(box[1], latitude)
-        box[2] = Math.max(box[2], longitude)
-        box[3] = Math.max(box[3], latitude)
-        points.push(latitude * radians, longitude * radians, Math.cos(latitude * radians))
+        var cosLatitude = Math.cos(latitude)
+        var point = [cosLatitude * Math.cos(longitude), cosLatitude * Math.sin(longitude), Math.sin(latitude)]
+        corners.push(point[0], point[1], point[2])
+        if (previous) {
+          var a = previous
+          var poleX = a[1] * point[2] - a[2] * point[1]
+          var poleY = a[2] * point[0] - a[0] * point[2]
+          var poleZ = a[0] * point[1] - a[1] * point[0]
+          var length = Math.sqrt(poleX * poleX + poleY * poleY + poleZ * poleZ)
+          if (length > 1e-12) {
+            poleX /= length
+            poleY /= length
+            poleZ /= length
+            edges.push(poleX, poleY, poleZ,
+              poleY * a[2] - poleZ * a[1], poleZ * a[0] - poleX * a[2], poleX * a[1] - poleY * a[0],
+              point[1] * poleZ - point[2] * poleY, point[2] * poleX - point[0] * poleZ, point[0] * poleY - point[1] * poleX)
+          }
+        }
+        previous = point
       }
     }
   }
-  return { points: points, box: box }
+  return { corners: corners, edges: edges }
 }
 
 function countryOutline(features, code) {
@@ -547,21 +564,34 @@ function countryOutline(features, code) {
   return strandedOutlines[cacheKey]
 }
 
-function outlineWithin(points, latitude, longitude, distance) {
+// True when some part of the outline, corner or edge, is within distance km.
+// Distances are along the sphere; a point is near an edge when it is near the
+// edge's great circle and inside the lune that holds the edge.
+function outlineWithin(outline, latitude, longitude, distance) {
   var phi = latitude * radians
   var lambda = longitude * radians
-  var cosPhi = Math.cos(phi)
-  var limit = Math.sin(distance / 12742)
-  limit *= limit
-  for (var i = 0; i < points.length; i += 3) {
-    var sinLatitude = Math.sin((points[i] - phi) / 2)
-    var sinLongitude = Math.sin((points[i + 1] - lambda) / 2)
-    if (sinLatitude * sinLatitude + cosPhi * points[i + 2] * sinLongitude * sinLongitude <= limit)
-      return true
+  var x = Math.cos(phi) * Math.cos(lambda)
+  var y = Math.cos(phi) * Math.sin(lambda)
+  var z = Math.sin(phi)
+  var angle = Math.min(Math.PI, distance / 6371)
+  var near = Math.cos(angle)
+  var corners = outline.corners
+  for (var i = 0; i < corners.length; i += 3) {
+    if (x * corners[i] + y * corners[i + 1] + z * corners[i + 2] >= near) return true
+  }
+  var across = Math.sin(Math.min(Math.PI / 2, angle))
+  var edges = outline.edges
+  for (var e = 0; e < edges.length; e += 9) {
+    var off = x * edges[e] + y * edges[e + 1] + z * edges[e + 2]
+    if (off > across || off < -across) continue
+    if (x * edges[e + 3] + y * edges[e + 4] + z * edges[e + 5] >= 0
+        && x * edges[e + 6] + y * edges[e + 7] + z * edges[e + 8] >= 0) return true
   }
   return false
 }
 
+// A bounding box proves nothing: Russia's spans every longitude. Most stations
+// are within reach of a corner of their own country, which ends the check early.
 function strandedLocation(features, code, latitude, longitude) {
   if (!Array.isArray(features)) return false
   var wanted = String(code || "").toUpperCase()
@@ -570,16 +600,13 @@ function strandedLocation(features, code, latitude, longitude) {
   if (!wanted || !isFinite(latitude) || !isFinite(longitude)) return false
 
   var outline = countryOutline(features, wanted)
-  if (!outline.points.length) return false
-  var box = outline.box
-  if (longitude >= box[0] && longitude <= box[2] && latitude >= box[1] && latitude <= box[3])
-    return false
+  if (!outline.corners.length) return false
 
   var cacheKey = wanted + ":" + latitude + ":" + longitude
   if (strandedResults[cacheKey] === undefined) {
-    strandedResults[cacheKey] = !outlineWithin(outline.points, latitude, longitude, strandedDistance)
+    strandedResults[cacheKey] = !outlineWithin(outline, latitude, longitude, strandedDistance)
       && countryAt(features, latitude, longitude) === null
-      && !outlineWithin(countryOutline(features, null).points, latitude, longitude, strandedShore)
+      && !outlineWithin(countryOutline(features, null), latitude, longitude, strandedShore)
   }
   return strandedResults[cacheKey]
 }
