@@ -329,6 +329,51 @@ class RefreshTest(unittest.TestCase):
         self.assertFalse(self.fixture.index.exists())
         self.assertEqual([p.name for p in self.fixture.cache.iterdir() if p.is_dir()], [])
 
+    def test_any_damaged_archive_is_a_failure_that_waits_before_retrying(self):
+        archive = self.fixture.root / "downloads/cities5000.zip"
+        good = archive.read_bytes()
+        data = 30 + len("cities5000.txt")
+        corrupt = good[:data] + b"\xff\xff" + good[data + 2:]  # zlib.error
+        unsupported = bytearray(good)  # NotImplementedError
+        unsupported[8] = unsupported[good.rfind(b"PK\x01\x02") + 10] = 99
+        for payload in (corrupt, bytes(unsupported)):
+            with self.subTest(payload=payload[:12]):
+                archive.write_bytes(payload)
+                result = self.fixture.refresh()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertTrue((self.fixture.cache / "places.failed").exists())
+                calls = len(self.fixture.downloads())
+                self.assertEqual(self.fixture.refresh().returncode, 0)
+                self.assertEqual(len(self.fixture.downloads()), calls)
+                self.assertEqual([p.name for p in self.fixture.cache.iterdir() if p.is_dir()], [])
+                (self.fixture.cache / "places.failed").unlink()
+
+    def test_stopped_refresh_removes_its_files(self):
+        command = ["python3", str(PLACE), "refresh"]
+        process = subprocess.Popen(command, env=dict(self.fixture.environment, PLACE_TEST_DELAY="10"))
+        deadline = time.monotonic() + 10
+        while not (self.fixture.root / "curl.log").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertTrue([p for p in self.fixture.cache.iterdir() if p.is_dir()])
+        process.terminate()
+        process.wait(10)
+        self.assertEqual([p.name for p in self.fixture.cache.iterdir() if p.is_dir()], [])
+
+    def test_refresh_sweeps_only_its_own_old_leftovers(self):
+        self.fixture.cache.mkdir(parents=True)
+        old = time.time() - 2 * 3600
+        names = ("places.k2x_9q0a", "places.recent00", "places.notours", "countries", "places.olddir99x")
+        for name in names:
+            (self.fixture.cache / name).mkdir()
+            (self.fixture.cache / name / "part").write_text("x")
+        for name in ("places.k2x_9q0a", "places.notours", "countries", "places.olddir99x"):
+            os.utime(self.fixture.cache / name, (old, old))
+        self.assertEqual(self.fixture.refresh().returncode, 0)
+        self.assertEqual(sorted(p.name for p in self.fixture.cache.iterdir() if p.is_dir()),
+                         ["countries", "places.notours", "places.olddir99x", "places.recent00"])
+
     def test_two_refreshes_at_once_download_once(self):
         command = ["python3", str(PLACE), "refresh"]
         environment = dict(self.fixture.environment, PLACE_TEST_DELAY="0.5")

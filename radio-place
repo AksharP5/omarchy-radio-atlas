@@ -25,6 +25,8 @@ import json
 import math
 import os
 import re
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -42,6 +44,8 @@ INDEX_VERSION = 2  # raise when the tables or assets/place-names.json change
 SOURCE = "https://download.geonames.org/export/dump/"
 MAX_AGE_SECONDS = 30 * 86400
 RETRY_SECONDS = 6 * 3600
+LEFTOVER = re.compile(r"places\.[a-z0-9_]{8}")  # what tempfile names a refresh's work directory
+LEFTOVER_SECONDS = 3600  # far longer than a refresh may run
 MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
 MAX_TOWN_BYTES = 64 * 1024 * 1024
 MAX_INPUT_BYTES = 32 * 1024 * 1024
@@ -427,14 +431,28 @@ def recently_failed():
         return False
 
 
+def sweep():
+    """Remove the work directory of a refresh that was killed."""
+    for path in CACHE.iterdir():
+        try:
+            if (LEFTOVER.fullmatch(path.name) and path.is_dir() and not path.is_symlink()
+                    and time.time() - path.stat().st_mtime > LEFTOVER_SECONDS):
+                shutil.rmtree(path)
+        except OSError:
+            pass
+
+
 def refresh():
     os.umask(0o077)
     CACHE.mkdir(parents=True, exist_ok=True)
+    # Stopped from outside, still remove the work directory on the way out.
+    signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
     with (CACHE / "places.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
+        sweep()
         if is_current() or recently_failed():
             return 0
         try:
@@ -444,8 +462,7 @@ def refresh():
                     download(source, directory / source)
                 build(directory)
                 os.replace(directory / "places.sqlite", INDEX)
-        except (PlaceError, OSError, ValueError, KeyError, EOFError, sqlite3.Error, zipfile.BadZipFile,
-                subprocess.SubprocessError) as error:
+        except Exception as error:  # a damaged archive alone can raise zlib.error, NotImplementedError ...
             FAILED.touch()
             os.utime(FAILED)
             print(f"radio-place: {error}", file=sys.stderr)
