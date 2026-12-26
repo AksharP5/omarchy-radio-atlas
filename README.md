@@ -227,6 +227,20 @@ stations you trust.
 
 Map geometry comes from public-domain Natural Earth data.
 
+Many directory entries have no coordinates, a placeholder in the middle of the
+country, or a point in the wrong state. Radio Atlas gives those stations a likely
+place from the entry itself: a town in the station's name, otherwise a town in the
+listed state or country, larger towns more often. They are marked "Approximate
+location". A published point is moved only when it is far from the listed state
+and nothing else supports it.
+
+The town list comes from [GeoNames](https://www.geonames.org/) (CC BY 4.0). It is
+downloaded in the background the first time the window opens (about 6 MB) and at
+most once a month after that; no station or personal data is sent. The index built
+from it takes about 10 MB in `~/.cache/omarchy-radio-atlas/places.sqlite`. Until it
+exists, or if the download fails, stations without coordinates appear at a random
+point in their country.
+
 Station artwork is downloaded once per URL into
 `~/.cache/omarchy-radio-atlas/favicons/raster-v1`, or under `XDG_CACHE_HOME` when set.
 Both the player and desktop media controls use the validated local image.
