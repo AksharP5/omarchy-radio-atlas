@@ -40,6 +40,8 @@ TOWNS = [
     ("Berlin", "", 52.52437, 13.41053, "DE", "16", "00", 3426354),
     ("Munich", "Muenchen,München,Мюнхен", 48.13743, 11.57549, "DE", "02", "091", 1260391),
     ("Nuremberg", "Nürnberg", 49.45421, 11.07752, "DE", "02", "095", 515543),
+    ("Santiago", "", -33.45694, -70.64827, "CL", "12", "", 4837295),
+    ("Hanga Roa", "", -27.15253, -109.42438, "CL", "01", "", 7322),
 ]
 REGIONS = [
     ("US.NY", "New York"), ("US.NJ", "New Jersey"), ("US.MO", "Missouri"), ("US.KS", "Kansas"),
@@ -128,7 +130,7 @@ class PlaceTest(unittest.TestCase):
         return json.loads(result.stdout)
 
     def assert_kept(self, row):
-        self.assertEqual(self.place(row), [row])
+        self.assertEqual(self.place(row), [dict(row, locationChecked=True)])
 
     def assert_near(self, row, latitude, longitude, limit=6):
         self.assertIs(row.get("estimatedLocation"), True)
@@ -151,6 +153,15 @@ class PlaceTest(unittest.TestCase):
         self.assert_kept(station("Radio Eins", "FR", "", -20.9, 55.45))  # in an overseas territory
         self.assert_kept(station("Radio Eins", "IE", "", 50.0, -25.0))  # out at sea, but not far
         self.assert_kept(station("Radio Eins", "US", "", 45.0, -110.0))  # far from towns, inside the country
+
+    def test_dot_on_a_remote_island_of_its_country_stays_marked_as_checked(self):
+        self.assert_kept(station("Radio Manukena", "CL", "", -27.1497, -109.4249))  # Easter Island
+
+    def test_positions_it_gives_are_marked_and_dots_it_cannot_check_are_not(self):
+        placed, = self.place(station("Radio Eins", "DE", "Bavaria", 51.1657, 10.4515))
+        self.assertIs(placed["locationChecked"], True)
+        for row in (station("Radio Eins", "US", "Atlantis", 25.0, -40.0), station("Radio Eins", "ZZ", "", 25.0, -40.0)):
+            self.assertEqual(self.place(row), [row])
 
     def test_town_shared_by_two_states_uses_the_listed_state(self):
         placed, = self.place(station("Antenna Web Augusta", "US", "Georgia", 44.3106, -69.7795))

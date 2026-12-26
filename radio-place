@@ -5,8 +5,10 @@ Usage: radio-place [--name-population N] < rows.json > placed.json
        radio-place refresh
 
 The first form reads a JSON array of normalized rows and writes it back. A row
-that is given a position also gets "estimatedLocation": true. Without a usable
-town index the rows come back unchanged. It never uses the network.
+that is given a position also gets "estimatedLocation": true. A row whose position
+was given, or checked against the towns of its state or country and kept, also
+gets "locationChecked": true, so later checks with less to go on can leave it be.
+Without a usable town index the rows come back unchanged. It never uses the network.
 
 A point that is exactly a standard centre of a country or region counts as no
 position, because directories use those when they know nothing better. A caller
@@ -95,6 +97,9 @@ PLAIN_LETTERS = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ð": "d", "ı":
 
 class PlaceError(Exception):
     pass
+
+
+KEPT = object()  # what locate() returns for a dot it checked and keeps
 
 
 def fold(text):
@@ -261,7 +266,8 @@ def scattered(town, uuid):
 
 
 def locate(places, row):
-    """A new (latitude, longitude) for the row, or None to leave it alone."""
+    """A new (latitude, longitude) for the row, KEPT for a dot it checked and keeps,
+    or None to leave it alone unchecked."""
     def text(field):
         value = row.get(field)
         return value if isinstance(value, str) else ""
@@ -289,19 +295,19 @@ def locate(places, row):
     region = [town for town in places.towns(country) if town.within(areas)] if areas else []
     if dot:
         if not region:
-            return None
+            return None if state else KEPT  # with no state, lonely() has checked it
         town, gap = places.nearest(*dot)
         if town and town.country == country and town.within(areas):
-            return state_point(places, country, state, name, areas, dot)
+            return state_point(places, country, state, name, areas, dot) or KEPT
         limit = max(CONFLICT_KM, SPARSE * min(gap, SPARSE_LIMIT_KM))
         if min(town.distance(*dot) for town in region) <= limit:
-            return None
+            return KEPT
         named = places.towns_in_name(country, name)
         inside = [town for town in named if town.within(areas)]
         if inside:
             return inside[0].latitude, inside[0].longitude
         if gap <= IN_TOWN_KM or any(town.distance(*dot) <= NAMED_TOWN_KM for town in named):
-            return None
+            return KEPT
         return scattered(draw(region, uuid), uuid)
 
     named = [town for town in places.towns_in_name(country, name) if not areas or town.within(areas)]
@@ -338,8 +344,12 @@ def place(rows, name_population):
         output = []
         for row in rows:
             point = locate(places, row) if isinstance(row, dict) else None
-            output.append(row if point is None else dict(
-                row, latitude=round(point[0], 5), longitude=round(point[1], 5), estimatedLocation=True))
+            if point is KEPT:
+                row = dict(row, locationChecked=True)
+            elif point is not None:
+                row = dict(row, latitude=round(point[0], 5), longitude=round(point[1], 5), estimatedLocation=True,
+                           locationChecked=True)
+            output.append(row)
         return output
     except sqlite3.Error as error:
         if INDEX.exists():
