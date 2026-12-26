@@ -155,6 +155,29 @@ assert.ok(canada.latitude > 40 && canada.latitude < 65)
 assert.ok(canada.longitude > -140 && canada.longitude < -50)
 assert.equal(model.countryCentre(countries, "XX"), null)
 
+// A feature drawn later sits on top, so it wins the hit test over an outline that contains it.
+{
+  const square = (size, code) => ({
+    properties: { code },
+    geometry: { type: "Polygon", coordinates: [[[-size, -size], [size, -size], [size, size], [-size, size], [-size, -size]]] },
+  })
+  const layered = [square(10, "BIG"), square(1, "SMALL")]
+  assert.equal(model.countryAt(layered, 0, 0).code, "SMALL")
+  assert.equal(model.countryAt(layered, 5, 5).code, "BIG")
+  assert.equal(model.countryAt(layered, 20, 20), null)
+}
+
+// Small territories can be picked on both bundled maps, including those inside a coarse neighbour.
+{
+  const worldMap = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", "countries-world.json"), "utf8")).features
+  const places = { HK: [22.45, 114.18], SG: [1.35, 103.82], MT: [35.9, 14.45], RE: [-21.1, 55.5], MU: [-20.2, 57.5],
+    BB: [13.15, -59.55], GP: [16.2, -61.6], MQ: [14.65, -61.0], CV: [15.1, -23.6], CW: [12.18, -68.97], FR: [48.85, 2.35], CN: [35, 105] }
+  for (const [code, [latitude, longitude]] of Object.entries(places)) {
+    assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} on the detailed map`)
+    assert.equal(model.countryAt(worldMap, latitude, longitude)?.code, code, `${code} on the world map`)
+  }
+}
+
 assert.equal(model.compactTags("jazz, soul, jazz", 2), "jazz · soul")
 assert.equal(model.cleanText("\u200f  Radio\u200b  Breza \u0007"), "Radio Breza")
 assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", bitrate: 128 }), "DE · MP3 · 128 kbps")
@@ -456,6 +479,22 @@ function project(world, v) {
 }
 
 // On the real maps, every skipped ring is off screen, and no ring that crosses the limb is skipped.
+// A country's smaller islands survive simplification on the detailed map.
+for (const [code, latitude, longitude] of [
+  ["PT", 32.75, -16.95], ["PT", 37.78, -25.5], ["ES", 38.98, 1.43],
+  ["GB", 60.3, -1.3], ["DK", 55.12, 14.9]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} island at ${latitude},${longitude}`)
+}
+
+// Simplifying must not push coastal cities into the sea.
+for (const [code, latitude, longitude, city] of [
+  ["US", 40.65, -73.95, "Brooklyn"], ["US", 40.68, -73.84, "Queens"], ["SN", 14.71, -17.45, "Dakar"],
+  ["TR", 41.02, 28.96, "Istanbul"], ["BR", -12.95, -38.45, "Salvador"], ["GN", 9.56, -13.65, "Conakry"]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${city} is on land`)
+}
+
 for (const name of ["countries.json", "countries-world.json"]) {
   const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
   const rings = []
