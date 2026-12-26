@@ -33,6 +33,8 @@ TOWNS = [
     ("Smalltown", "", 32.5, -83.5, "US", "GA", "001", 6000),
     ("Dublin", "Baile Atha Cliath", 53.33306, -6.24889, "IE", "L", "33", 1024027),
     ("Cork", "Corcaigh", 51.89797, -8.47061, "IE", "M", "04", 190384),
+    ("Paris", "", 48.85341, 2.3488, "FR", "11", "75", 2138551),
+    ("Saint-Denis", "", -20.88231, 55.4504, "RE", "RE", "974", 137195),
     ("Krakow", "Kraków", 50.06143, 19.93658, "PL", "77", "1261", 804237),
     ("Warsaw", "Warszawa", 52.22977, 21.01178, "PL", "78", "1465", 1702139),
     ("Berlin", "", 52.52437, 13.41053, "DE", "16", "00", 3426354),
@@ -187,6 +189,11 @@ class PlaceTest(unittest.TestCase):
         for placed in self.place(*(station("Radio Eins", "PL", "Małopolskie", uuid=f"{n:08x}-1111") for n in range(12))):
             self.assert_near(placed, 50.06143, 19.93658)
 
+    def test_territory_listed_as_a_state_is_not_placed_on_the_mainland(self):
+        for placed in self.place(*(station("Radio Eins", "FR", "La Réunion", uuid=f"{n:08x}-1111") for n in range(4))):
+            self.assert_near(placed, -20.88231, 55.4504)
+            self.assertEqual(placed["countryCode"], "FR")
+
     def test_region_in_the_name_is_used_when_no_state_is_listed(self):
         for placed in self.place(*(station("Colorado Public Radio", "US", uuid=f"{n:08x}-1111") for n in range(12))):
             self.assertLess(min(distance(placed, 39.73915, -104.9847), distance(placed, 39.26388, -103.69217)), 6)
@@ -231,6 +238,15 @@ class PlaceTest(unittest.TestCase):
 
 
 PINNED = [[40.69746, -73.99717], [33.45661, -81.98316]]
+
+
+class PlaceNamesTest(unittest.TestCase):
+    def test_bundled_areas_are_complete_codes(self):
+        names = json.loads((PROJECT / "assets/place-names.json").read_text())["regions"]
+        # "08." would mean every town of area 08 whose district is unknown.
+        wrong = [(country, key, areas) for country, keys in names.items() for key, areas in keys.items()
+                 if not areas or any(not part for area in areas.split() for part in area.split("."))]
+        self.assertEqual(wrong[:3], [])
 
 
 class RefreshTest(unittest.TestCase):

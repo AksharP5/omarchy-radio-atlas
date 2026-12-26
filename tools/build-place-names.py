@@ -7,6 +7,7 @@ Usage: tools/build-place-names.py NATURAL_EARTH_ADMIN1_GEOJSON CITIES500_TXT ADM
            states and provinces from Natural Earth. An area is an admin-1 code, or
            "admin-1.admin-2" where Natural Earth's regions are finer. A name is
            kept only when GeoNames' own list does not already give that answer.
+  territories  [[country, name, GeoNames country code]]
   centres  [[latitude, longitude, region]]: points that directories use for "somewhere
            in this country" (0) or region (1). Kept as they are in the existing file.
 """
@@ -38,7 +39,16 @@ SAME = (
     ("NO", "Vestland", "Hordaland|Sogn og Fjordane"), ("NO", "Romssa ja Finnmárkku", "Troms|Finnmark"),
     ("MX", "Veracruz de Ignacio de la Llave", "Veracruz"), ("MX", "Coahuila de Zaragoza", "Coahuila"),
     ("MX", "Michoacán de Ocampo", "Michoacán"), ("DK", "Sjælland", "Zealand"), ("NL", "Fryslân", "Friesland"), ("RS", "Južnobački okrug", "Vojvodina"),
+    ("CN", "Xinjiang Uygur Zizhiqu", "Xinjiang"), ("GB", "London, City of", "Greater London"), ("GB", "Camden", "Greater London"),
+    ("HU", "Csongrád-Csanád", "Csongrád"), ("RU", "Kamchatskiy kray", "Kamchatka"), ("RU", "Permskij kraj", "Perm"),
     ("CI", "Abidjan", "Lagunes"), ("GR", "Ionía Nísia", "Ionioi Nisoi"),
+)
+# Listed as a state of one country, but a country of its own in GeoNames.
+TERRITORIES = (
+    ("FR", "La Réunion", "RE"), ("FR", "Guadeloupe", "GP"), ("FR", "Martinique", "MQ"), ("FR", "Guyane", "GF"),
+    ("FR", "Mayotte", "YT"), ("NL", "Bonaire", "BQ"), ("NL", "Sint Maarten", "SX"), ("NL", "Curaçao", "CW"),
+    ("NL", "Aruba", "AW"), ("US", "Puerto Rico", "PR"), ("US", "Guam", "GU"), ("CN", "Hong Kong SAR", "HK"),
+    ("CN", "Hong Kong", "HK"), ("CN", "Macao SAR", "MO"), ("CN", "Macau", "MO"),
 )
 
 
@@ -75,7 +85,8 @@ def main(shapes, towns, codes):
     members, totals = collections.defaultdict(collections.Counter), collections.Counter()
     for line in Path(towns).read_text(encoding="utf-8").splitlines():
         field = line.split("\t")
-        keys = (field[8], field[10]), (field[8], f"{field[10]}.{field[11]}")
+        keys = [(field[8], f"{field[10]}.{field[11]}")] if field[11] else []
+        keys += [(field[8], field[10])] if field[10] else []
         totals.update(keys)
         number = feature_at(field[8], float(field[4]), float(field[5]))
         if number is not None:
@@ -132,7 +143,9 @@ def main(shapes, towns, codes):
     centres = json.loads(TARGET.read_text())["centres"] if TARGET.exists() else []
     lines = ",\n".join(f"{json.dumps(country)}:" + json.dumps(regions[country], ensure_ascii=False, sort_keys=True,
                                                               separators=(",", ":")) for country in sorted(regions))
-    TARGET.write_text(f'{{"centres":{json.dumps(centres, separators=(",", ":"))},\n"regions":{{\n{lines}\n}}}}\n',
+    territories = [[country, region_key(name), code] for country, name, code in TERRITORIES]
+    TARGET.write_text(f'{{"centres":{json.dumps(centres, separators=(",", ":"))},\n'
+                      f'"territories":{json.dumps(territories, separators=(",", ":"))},\n"regions":{{\n{lines}\n}}}}\n',
                       encoding="utf-8")
     print(f"{sum(map(len, regions.values()))} names, {TARGET.stat().st_size} bytes")
 

@@ -8,6 +8,10 @@ The first form reads a JSON array of normalized rows and writes it back. A row
 that is given a position also gets "estimatedLocation": true. Without a usable
 town index the rows come back unchanged. It never uses the network.
 
+A point that is exactly a standard centre of a country or region counts as no
+position, because directories use those when they know nothing better. A caller
+with a source whose exact points are always real must put them back itself.
+
 "refresh" downloads GeoNames' town list and builds that index in the cache
 directory, unless a recent one exists or another process is already doing it.
 """
@@ -32,7 +36,7 @@ PROJECT = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "omarchy-radio-atlas"
 INDEX = CACHE / "places.sqlite"
 FAILED = CACHE / "places.failed"
-INDEX_VERSION = 1  # raise when the tables or assets/place-names.json change
+INDEX_VERSION = 2  # raise when the tables or assets/place-names.json change
 SOURCE = "https://download.geonames.org/export/dump/"
 MAX_AGE_SECONDS = 30 * 86400
 RETRY_SECONDS = 6 * 3600
@@ -136,6 +140,7 @@ class Places:
         self.name_population = name_population
         self.countries, self.cells, self.regions = {}, {}, {}
         self.centres = {(a, b): region for a, b, region in self.database.execute("SELECT * FROM centre")}
+        self.territories = {(a, b): code for a, b, code in self.database.execute("SELECT * FROM territory")}
 
     def towns(self, country):
         if country not in self.countries:
@@ -254,6 +259,8 @@ def locate(places, row):
         return value if isinstance(value, str) else ""
 
     uuid, name, country, state = text("uuid"), text("name"), text("countryCode"), text("state")
+    # Overseas territories have a code of their own in the town list.
+    country = places.territories.get((country, region_key(state)), country)
     if not country or not places.towns(country):
         return None
     areas = places.areas(country, state) if state else None
@@ -359,6 +366,7 @@ def build(directory):
                            first TEXT, second TEXT, cell_row INTEGER, cell_column INTEGER);
         CREATE TABLE name (country TEXT, key TEXT, town INTEGER, PRIMARY KEY (country, key, town)) WITHOUT ROWID;
         CREATE TABLE region (country TEXT, key TEXT, areas TEXT, PRIMARY KEY (country, key)) WITHOUT ROWID;
+        CREATE TABLE territory (country TEXT, key TEXT, code TEXT);
         CREATE TABLE centre (latitude REAL, longitude REAL, region INTEGER);
     """)
     count = 0
@@ -384,6 +392,7 @@ def build(directory):
             regions[country, key] = set(areas.split())
     database.executemany("INSERT INTO region VALUES (?, ?, ?)",
                          ((country, key, " ".join(sorted(areas))) for (country, key), areas in regions.items()))
+    database.executemany("INSERT INTO territory VALUES (?, ?, ?)", known["territories"])
     database.executemany("INSERT INTO centre VALUES (?, ?, ?)", known["centres"])
     database.executescript("CREATE INDEX town_country ON town (country); CREATE INDEX town_cell ON town (cell_row, cell_column);")
     database.commit()
