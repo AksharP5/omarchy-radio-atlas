@@ -237,7 +237,10 @@ fetched.
 
 - Published coordinates are kept, unless they are a standard centre point (then
   they count as none) or far from every town in the listed state with nothing
-  else supporting them (then the station moves into its state).
+  else supporting them (then the station moves into its state). With no state
+  listed, a point over 2,000 km from every town of the country and over 200 km
+  from any town, out at sea or in empty land, counts as none too; a point in a
+  town abroad stays, since there it is more often the country that is wrong.
 - Without coordinates, a station goes to a town in its name, otherwise to a town
   in its listed state or country, larger towns more often.
 - Positions worked out this way are marked "Approximate location", and the same

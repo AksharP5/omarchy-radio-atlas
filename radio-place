@@ -10,7 +10,9 @@ town index the rows come back unchanged. It never uses the network.
 
 A point that is exactly a standard centre of a country or region counts as no
 position, because directories use those when they know nothing better. A caller
-with a source whose exact points are always real must put them back itself.
+with a source whose exact points are always real must put them back itself. So
+does a point given with no state that lies more than 2,000 km from every town of
+its country and 200 km from any town, out at sea or nowhere.
 
 "refresh" downloads GeoNames' town list and builds that index in the cache
 directory, unless a recent one exists or another process is already doing it.
@@ -52,6 +54,8 @@ IN_TOWN_KM = 3          # a dot this close to a town was put there on purpose
 NAMED_TOWN_KM = 30      # a dot this close to a town in the station's name is right
 STATE_POINT_KM = 1      # a dot this close to the town its state is named after ...
 STATE_TOWN_KM = 80      # ... is a guess when the name holds a town this far away
+FAR_KM = 2000           # a dot with no state this far from every town of its country ...
+LONELY_KM = 200         # ... and from any town at all is out at sea or nowhere: no position
 SCATTER_KM = 4
 CELL = 0.5
 
@@ -275,6 +279,8 @@ def locate(places, row):
             if town and town.country == country:
                 areas = frozenset([town.first])
         dot = None
+    if dot and not state and lonely(places, country, dot):
+        dot = None
 
     region = [town for town in places.towns(country) if town.within(areas)] if areas else []
     if dot:
@@ -301,6 +307,13 @@ def locate(places, row):
         areas = places.region_in_name(country, name)
         region = [town for town in places.towns(country) if town.within(areas)] if areas else []
     return scattered(draw(region or places.towns(country), uuid), uuid)
+
+
+def lonely(places, country, dot):
+    """Whether a dot is far from its country and from every town: a dot in a town
+    abroad may be right where the country is wrong, and its territories have towns."""
+    town, gap = places.nearest(*dot)
+    return (town is None or gap > LONELY_KM) and all(town.distance(*dot) > FAR_KM for town in places.towns(country))
 
 
 def state_point(places, country, state, name, areas, dot):

@@ -139,6 +139,19 @@ class PlaceTest(unittest.TestCase):
         self.assertIs(placed["estimatedLocation"], True)
         self.assertLess(min(distance(placed, 34.05223, -118.24368), distance(placed, 38.58157, -121.4944)), 6)
 
+    def test_dot_far_out_with_no_state_is_no_position(self):
+        placed, = self.place(station("Cork Sound", "IE", "", -45.0, -30.0))
+        self.assert_near(placed, 51.89797, -8.47061)
+        placed, = self.place(station("Radio Eins", "DE", "", -56.97, -55.55))
+        self.assertIs(placed["estimatedLocation"], True)
+        self.assertLess(min(distance(placed, *town[2:4]) for town in TOWNS if town[4] == "DE"), 6)
+
+    def test_dots_with_no_state_near_a_town_or_their_country_stay(self):
+        self.assert_kept(station("Radio Eins", "PL", "", 34.06, -118.25))  # in a town abroad: may be right
+        self.assert_kept(station("Radio Eins", "FR", "", -20.9, 55.45))  # in an overseas territory
+        self.assert_kept(station("Radio Eins", "IE", "", 50.0, -25.0))  # out at sea, but not far
+        self.assert_kept(station("Radio Eins", "US", "", 45.0, -110.0))  # far from towns, inside the country
+
     def test_town_shared_by_two_states_uses_the_listed_state(self):
         placed, = self.place(station("Antenna Web Augusta", "US", "Georgia", 44.3106, -69.7795))
         self.assert_near(placed, 33.47097, -81.97484)
