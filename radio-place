@@ -295,7 +295,8 @@ def locate(places, row):
     region = [town for town in places.towns(country) if town.within(areas)] if areas else []
     if dot:
         if not region:
-            return None if state else KEPT  # with no state, lonely() has checked it
+            # With no state, or one it cannot match, the country's towns judge it (lonely()).
+            return None if state and lonely(places, country, dot) else KEPT
         town, gap = places.nearest(*dot)
         if town and town.country == country and town.within(areas):
             return state_point(places, country, state, name, areas, dot) or KEPT

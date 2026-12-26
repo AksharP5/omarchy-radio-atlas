@@ -162,6 +162,7 @@ class PlaceTest(unittest.TestCase):
         self.assertIs(placed["locationChecked"], True)
         for row in (station("Radio Eins", "US", "Atlantis", 25.0, -40.0), station("Radio Eins", "ZZ", "", 25.0, -40.0)):
             self.assertEqual(self.place(row), [row])
+        self.assert_kept(station("Radio Eins", "US", "Atlantis", 40.75, -74.0))  # an unknown state, among its towns
 
     def test_town_shared_by_two_states_uses_the_listed_state(self):
         placed, = self.place(station("Antenna Web Augusta", "US", "Georgia", 44.3106, -69.7795))
