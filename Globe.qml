@@ -227,6 +227,9 @@ Item {
 
   function prepareCountryGeometry(source) {
     var output = []
+    // Exclaves inside a country drawn after their own (tools/layer-enclaves.mjs
+    // lists them as lifted) are drawn last.
+    var lifted = []
     var rows = Array.isArray(source) ? source : []
     for (var i = 0; i < rows.length; i++) {
       var feature = rows[i]
@@ -234,23 +237,24 @@ Item {
       var geometry = feature.geometry
       var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
       if (!Array.isArray(polygons)) continue
+      var raised = feature.properties && Array.isArray(feature.properties.lifted) ? feature.properties.lifted : []
+      var code = String(feature.properties && feature.properties.code || "").toUpperCase()
       var rings = []
+      var over = []
       for (var p = 0; p < polygons.length; p++) {
         var ring = polygons[p] && polygons[p][0]
         var prepared = prepareCoordinates(ring, false)
-        if (prepared.length >= 9) rings.push({
+        if (prepared.length >= 9) (raised.indexOf(p) >= 0 ? over : rings).push({
           world: prepared,
           projected: new Array(prepared.length),
           bounds: RadioModel.ringBounds(prepared)
         })
       }
+      if (over.length > 0) lifted.push({ code: code, rings: over })
       if (rings.length === 0) continue
-      output.push({
-        code: String(feature.properties && feature.properties.code || "").toUpperCase(),
-        rings: rings
-      })
+      output.push({ code: code, rings: rings })
     }
-    return output
+    return output.concat(lifted)
   }
 
   function prepareGridGeometry() {

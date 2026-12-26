@@ -375,6 +375,18 @@ TestCase {
     }
   }
 
+  function test_liftedExclavesAreDrawnAfterEveryCountry() {
+    var item = createTemporaryObject(countedGlobe, testCase)
+    var first = squareCountry("AA", 0, 0)
+    var exclave = squareCountry("AA", 20, 0).geometry.coordinates
+    first.geometry = { type: "MultiPolygon", coordinates: [first.geometry.coordinates, exclave] }
+    first.properties.lifted = [1]
+    item.countries = [first, squareCountry("BB", 20, 0)]
+    compare(item.preparedDetailed.map(function(country) { return country.code + country.rings.length }).join(),
+      "AA1,BB1,AA1", "the exclave inside BB is drawn after it")
+    compare(item.preparedDetailed[2].rings[0].world, item.prepareCoordinates(exclave[0], false))
+  }
+
   function test_hiddenAndOffCanvasCountriesAreNotDrawn() {
     var item = createTemporaryObject(countedGlobe, testCase)
     item.countries = [

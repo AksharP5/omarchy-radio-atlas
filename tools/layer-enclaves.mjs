@@ -7,7 +7,9 @@
 // City, San Marino, Lesotho, the exclaves of Central Asia) must come after the
 // country around it or that country's fill covers it. Features keep their
 // order otherwise. Two countries can each hold an exclave of the other; no
-// order draws both on top, so the one listed first stays first.
+// order draws both on top, so the one listed first stays first, and its
+// polygons inside the other are listed in its "lifted" property: the globe
+// draws those again after every country.
 import fs from "node:fs"
 
 const ringsOf = geometry => geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
@@ -53,15 +55,15 @@ function layerEnclaves(features) {
     const bounds = boundsOf(ring)
     return { ring, bounds, point: pointIn(ring, bounds) }
   }))
+  const surrounds = (a, point) => outlines[a].some(({ ring, bounds: [west, south, east, north] }) =>
+    point[0] > west && point[0] < east && point[1] > south && point[1] < north && inside(point, ring))
   // under[b] holds every feature whose outline surrounds part of feature b.
   const under = features.map(() => new Set())
   outlines.forEach((rings, b) => {
     for (const { point } of rings) {
       if (!point) continue
-      outlines.forEach((others, a) => {
-        if (a === b) return
-        if (others.some(({ ring, bounds: [west, south, east, north] }) =>
-          point[0] > west && point[0] < east && point[1] > south && point[1] < north && inside(point, ring))) under[b].add(a)
+      outlines.forEach((_, a) => {
+        if (a !== b && surrounds(a, point)) under[b].add(a)
       })
     }
   })
@@ -83,14 +85,23 @@ function layerEnclaves(features) {
     order.push(next)
   }
   const lifted = features.filter((_, b) => [...under[b]].some(a => order.indexOf(a) < order.indexOf(b) && a > b)).length
-  return { layered: order.map(index => features[index]), lifted }
+  // Polygons still inside a country drawn after theirs, in an exclave loop.
+  const above = features.map((_, b) => outlines[b].flatMap(({ point }, index) => point
+    && [...under[b]].some(a => order.indexOf(a) > order.indexOf(b) && surrounds(a, point)) ? [index] : []))
+  return { layered: order.map(index => features[index]), lifted, above: order.map(index => above[index]) }
 }
 
 for (const path of process.argv.slice(2)) {
   const collection = JSON.parse(fs.readFileSync(path, "utf8"))
-  const { layered, lifted } = layerEnclaves(collection.features)
-  if (layered.every((feature, index) => feature === collection.features[index])) continue
+  const { layered, lifted, above } = layerEnclaves(collection.features)
+  const marked = layered.map((feature, index) => String(feature.properties.lifted ?? []) === String(above[index]))
+  if (layered.every((feature, index) => feature === collection.features[index] && marked[index])) continue
+  layered.forEach((feature, index) => {
+    if (above[index].length) feature.properties.lifted = above[index]
+    else delete feature.properties.lifted
+  })
   collection.features = layered
   fs.writeFileSync(path, JSON.stringify(collection))
-  console.log(`${path.split("/").pop()}: ${lifted} enclosed countries now drawn after the country around them`)
+  console.log(`${path.split("/").pop()}: ${lifted} enclosed countries now drawn after the country around them, `
+    + `${above.flat().length} polygons drawn again over the country around them`)
 }
