@@ -178,6 +178,33 @@ assert.equal(model.countryCentre(countries, "XX"), null)
   }
 }
 
+// An enclave resolves to itself, not to the country around it.
+for (const [code, latitude, longitude] of [["VA", 41.902, 12.434], ["SM", 43.94, 12.46], ["LS", -29.5, 28.2]]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} on the detailed map`)
+}
+
+// The globe fills outer rings only, so a country lying wholly inside another's
+// outline is drawn after it. Armenia and Azerbaijan each hold an exclave of the
+// other, so one of the two cannot be.
+for (const name of ["countries.json", "countries-world.json"]) {
+  const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
+  const outers = features.map(feature =>
+    (feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates).map(polygon => {
+      const xs = polygon[0].map(point => point[0]), ys = polygon[0].map(point => point[1])
+      return { ring: polygon[0], box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+    }))
+  const within = (inner, outer) => inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3]
+  const encloses = (a, b) => outers[b].some(({ ring, box }) => outers[a].some(around => within(box, around.box)
+    && ring.every(([longitude, latitude]) => model.pointInPolygon(longitude, latitude, [around.ring]))))
+  const order = []
+  features.forEach((feature, b) => features.forEach((other, a) => {
+    if (a !== b && encloses(a, b)) order.push([other.properties.code, feature.properties.code, a < b || encloses(b, a)])
+  }))
+  for (const [outer, inner, drawnAfter] of order) assert.ok(drawnAfter, `${name}: ${inner} is drawn before ${outer} around it`)
+  for (const pair of name === "countries.json" ? ["IT VA", "IT SM", "ZA LS", "KG UZ", "KG TJ", "UZ TJ"] : ["IT VA", "IT SM", "ZA LS"])
+    assert.ok(order.some(([outer, inner]) => outer + " " + inner === pair), `${name}: ${pair} is checked`)
+}
+
 assert.equal(model.compactTags("jazz, soul, jazz", 2), "jazz · soul")
 assert.equal(model.cleanText("\u200f  Radio\u200b  Breza \u0007"), "Radio Breza")
 assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", bitrate: 128 }), "DE · MP3 · 128 kbps")

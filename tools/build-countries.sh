@@ -13,6 +13,7 @@
 #   assets/countries-world.json  world-view map: 1:110m geometry as published,
 #                                plus 1:50m geometry for places too small to
 #                                appear at 1:110m
+# On both, a country enclosed by another (Vatican City, Lesotho) comes after it.
 set -euo pipefail
 
 version=${NATURAL_EARTH_VERSION:-v5.1.2}
@@ -116,3 +117,7 @@ build "$work/world-extra.geojson" "$world_extra" 0.01 "$work/world-extra-simple.
 jq -c --slurpfile extra "$work/world-extra-simple.geojson" '.features += $extra[0].features' \
   "$work/world.geojson" > "$work/world-all.geojson"
 build "$work/world-all.geojson" "" 0.01 "$project_dir/assets/countries-world.json"
+
+# The globe fills outer rings only, so an enclave must follow the country around it.
+node "$project_dir/tools/layer-enclaves.mjs" "$project_dir/assets/countries.json" \
+  "$project_dir/assets/countries-world.json"

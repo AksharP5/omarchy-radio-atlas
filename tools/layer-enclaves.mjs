@@ -1,0 +1,96 @@
+// Draw every country after the countries whose outline surrounds it.
+//
+// Usage: node layer-enclaves.mjs MAP...
+// Each MAP is GeoJSON and is rewritten in place when its order changes.
+//
+// The globe fills only the outer ring of each polygon, so an enclave (Vatican
+// City, San Marino, Lesotho, the exclaves of Central Asia) must come after the
+// country around it or that country's fill covers it. Features keep their
+// order otherwise. Two countries can each hold an exclave of the other; no
+// order draws both on top, so the one listed first stays first.
+import fs from "node:fs"
+
+const ringsOf = geometry => geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
+
+function inside([x, y], ring) {
+  let result = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[j]
+    if ((y1 > y) !== (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) result = !result
+  }
+  return result
+}
+
+function boundsOf(ring) {
+  const xs = ring.map(point => point[0]), ys = ring.map(point => point[1])
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+
+// A point well inside a ring: the middle of the widest span across it, on a line
+// that passes no vertex.
+function pointIn(ring, [, south, , north]) {
+  const levels = [...new Set(ring.map(point => point[1]))].sort((a, b) => a - b)
+  let y = (south + north) / 2
+  if (levels.includes(y)) {
+    const above = levels.find(level => level > y)
+    y = (y + (above ?? north)) / 2
+  }
+  const crossings = []
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[j]
+    if ((y1 > y) !== (y2 > y)) crossings.push((x2 - x1) * (y - y1) / (y2 - y1) + x1)
+  }
+  crossings.sort((a, b) => a - b)
+  let best = null
+  for (let i = 0; i + 1 < crossings.length; i += 2)
+    if (!best || crossings[i + 1] - crossings[i] > best[1] - best[0]) best = [crossings[i], crossings[i + 1]]
+  return best && [(best[0] + best[1]) / 2, y]
+}
+
+function layerEnclaves(features) {
+  const outlines = features.map(feature => ringsOf(feature.geometry).map(polygon => {
+    const ring = polygon[0]
+    const bounds = boundsOf(ring)
+    return { ring, bounds, point: pointIn(ring, bounds) }
+  }))
+  // under[b] holds every feature whose outline surrounds part of feature b.
+  const under = features.map(() => new Set())
+  outlines.forEach((rings, b) => {
+    for (const { point } of rings) {
+      if (!point) continue
+      outlines.forEach((others, a) => {
+        if (a === b) return
+        if (others.some(({ ring, bounds: [west, south, east, north] }) =>
+          point[0] > west && point[0] < east && point[1] > south && point[1] < north && inside(point, ring))) under[b].add(a)
+      })
+    }
+  })
+  const order = []
+  const placed = new Set()
+  while (order.length < features.length) {
+    const waiting = features.map((_, index) => index).filter(index => !placed.has(index))
+    const blocking = index => [...under[index]].filter(a => !placed.has(a))
+    let next = waiting.find(index => !blocking(index).length)
+    if (next === undefined) {
+      // Every waiting feature is held up by a loop of exclaves: walk to the loop
+      // and let its first-listed member go first.
+      const path = [waiting[0]]
+      while (!path.includes(blocking(path.at(-1))[0])) path.push(blocking(path.at(-1))[0])
+      next = Math.min(...path.slice(path.indexOf(blocking(path.at(-1))[0])))
+      console.log(`${path.map(index => features[index].properties.code).join(", ")}: exclaves of each other`)
+    }
+    placed.add(next)
+    order.push(next)
+  }
+  const lifted = features.filter((_, b) => [...under[b]].some(a => order.indexOf(a) < order.indexOf(b) && a > b)).length
+  return { layered: order.map(index => features[index]), lifted }
+}
+
+for (const path of process.argv.slice(2)) {
+  const collection = JSON.parse(fs.readFileSync(path, "utf8"))
+  const { layered, lifted } = layerEnclaves(collection.features)
+  if (layered.every((feature, index) => feature === collection.features[index])) continue
+  collection.features = layered
+  fs.writeFileSync(path, JSON.stringify(collection))
+  console.log(`${path.split("/").pop()}: ${lifted} enclosed countries now drawn after the country around them`)
+}
