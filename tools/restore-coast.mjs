@@ -144,16 +144,25 @@ const restore = edge => {
   edge.restored = true
   pending.push(edge)
 }
+// The cells within nearShore of a stretch, which can reach past its own cells.
+function* cellsNear(points) {
+  const xs = points.map(point => point[0]), ys = points.map(point => point[1])
+  const dy = nearShore / 111.2
+  const widest = Math.min(89, Math.max(...ys.map(Math.abs)) + dy)
+  const dx = dy / Math.cos(widest * Math.PI / 180)
+  yield* cellsOf([[Math.min(...xs) - dx, Math.min(...ys) - dy], [Math.max(...xs) + dx, Math.max(...ys) + dy]])
+}
 for (const edge of edges) {
   if (!edge.between.length) continue
   const area = [edge.from, ...edge.between, edge.to]
-  for (const name of cellsOf(area)) {
+  for (const name of cellsOf(area))
     if ((towns.get(name) || []).some(town => inside(town, area))) restore(edge)
-    else if ((harbours.get(name) || []).some(town => {
+  if (edge.restored) continue
+  for (const name of cellsNear(area))
+    if ((harbours.get(name) || []).some(town => {
       const off = distance(town, area)
       return off < nearShore && distance(town, [edge.from, edge.to]) > off + pushedOff
     })) restore(edge)
-  }
 }
 const forTowns = pending.length
 while (pending.length) {
