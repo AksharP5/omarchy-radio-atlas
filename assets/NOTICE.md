@@ -23,3 +23,20 @@ The UI and fetch script share this bundled snapshot, so lookup works offline
 without another network request. Update it when country names or codes change.
 
 Source: https://de1.api.radio-browser.info/json/countries
+
+# Station locations
+
+`station-locations.json` corrects the coordinates Radio Browser publishes, keyed
+by station id. It covers stations listed with no coordinates and stations listed
+at the centre of a country or region rather than at a real place.
+
+- `[latitude, longitude]`: the station's town, taken from its broadcast licence,
+  its own website, Wikidata, or a place named in the listing.
+- `[latitude, longitude, 1]`: approximate. Either a likely place that could not
+  be confirmed, or a point drawn at random inside the listed state or province.
+- `0`: the published coordinates are a placeholder and nothing better is known,
+  so the station is placed inside its country like one listed without any.
+
+Sources: Radio Browser station listings; FCC AM and FM licence records (public
+domain); Wikidata (CC0); GeoNames gazetteer (https://www.geonames.org, CC BY
+4.0); Natural Earth state and province outlines (public domain).

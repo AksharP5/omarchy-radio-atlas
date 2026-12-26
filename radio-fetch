@@ -17,6 +17,9 @@ state_path="$script_dir/radio-state"
 version=$(jq -r '.version' "$script_dir/manifest.json")
 user_agent="Radio Atlas/$version (https://github.com/AksharP5/omarchy-radio-atlas)"
 max_response_bytes=4194304
+# Corrections to the directory's coordinates, by station id; see assets/NOTICE.md.
+locations_file="$script_dir/assets/station-locations.json"
+[[ -r $locations_file ]] || locations_file=/dev/null
 world_cache_minutes=1440
 country_cache_minutes=1440
 search_dir=""
@@ -83,6 +86,13 @@ normalize='def number_or_null: try tonumber catch null;
     latitude: ((.geo_lat // null) | number_or_null),
     longitude: ((.geo_long // null) | number_or_null)
   })
+  | map($locations[0][.uuid] as $known
+      | if ($known | type) == "array" then
+          .latitude = $known[0] | .longitude = $known[1]
+          | if $known[2] == 1 then .estimatedLocation = true else . end
+        elif $known == 0 then .latitude = null | .longitude = null
+        else .
+        end)
   | map(select(
       .uuid != ""
       and (.url | test("^https?://"; "i"))
@@ -158,6 +168,15 @@ valid_country_data() {
       "$path" >/dev/null 2>&1
 }
 
+# Whether a cached station list is recent and was built with the current
+# locations file; an update to that file makes older lists stale.
+cache_is_fresh() {
+  local file=$1
+  local minutes=$2
+  [[ $locations_file == /dev/null || ! $locations_file -nt $file ]] || return 1
+  find "$file" -mmin "-$minutes" -print -quit | grep -q .
+}
+
 publish_world_cache() {
   publish_copy "$world_cache_file" "$world_file"
   publish_copy "$world_cache_file" "$results_file"
@@ -167,7 +186,7 @@ store_results() {
   local target=$1
   local temporary
   temporary=$(mktemp "${target%/*}/results.XXXXXX")
-  if ! jq -ce "$normalize" > "$temporary" || [[ ! -s $temporary ]]; then
+  if ! jq -ce --slurpfile locations "$locations_file" "$normalize" > "$temporary" || [[ ! -s $temporary ]]; then
     rm -f "$temporary"
     return 1
   fi
@@ -270,8 +289,7 @@ fetch_country() {
   local country_cache_file="$country_cache_dir/$code.json"
   if valid_country_data "$country_cache_file" "$code"; then
     publish_country_cache "$country_cache_file"
-    if ! find "$country_cache_file" -mmin "-$country_cache_minutes" \
-      -print -quit | grep -q .; then
+    if ! cache_is_fresh "$country_cache_file" "$country_cache_minutes"; then
       refresh_country_cache_in_background "$code" "$country_cache_file"
     fi
     return
@@ -298,8 +316,7 @@ fetch_world() {
   if (( cache_valid )); then
     publish_world_cache
     cat "$world_cache_file"
-    if ! find "$world_cache_file" -mmin "-$world_cache_minutes" \
-      -print -quit | grep -q .; then
+    if ! cache_is_fresh "$world_cache_file" "$world_cache_minutes"; then
       refresh_world_cache_in_background
     fi
     return
@@ -396,7 +413,7 @@ resolve_stations() {
   local commas=${uuids//[^,]/}
   request "$(( ${#commas} + 1 ))" '/json/stations/byuuid' \
     --data-urlencode "uuids=$uuids" \
-    | jq -c "$normalize"
+    | jq -c --slurpfile locations "$locations_file" "$normalize"
 }
 
 action=${1:-world}
