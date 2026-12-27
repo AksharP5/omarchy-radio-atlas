@@ -7,9 +7,9 @@
 // City, San Marino, Lesotho, the exclaves of Central Asia) must come after the
 // country around it or that country's fill covers it. Features keep their
 // order otherwise. Two countries can each hold an exclave of the other; no
-// order draws both on top, so the one listed first stays first, and its
-// polygons inside the other are listed in its "lifted" property: the globe
-// draws those again after every country.
+// order draws both on top, so the one whose country code sorts last goes
+// first, and its polygons inside the other are listed in its "lifted"
+// property: the globe draws those again after every country.
 import fs from "node:fs"
 
 const ringsOf = geometry => geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
@@ -49,7 +49,7 @@ function pointIn(ring, [, south, , north]) {
   return best && [(best[0] + best[1]) / 2, y]
 }
 
-function layerEnclaves(features) {
+export function layerEnclaves(features) {
   const outlines = features.map(feature => ringsOf(feature.geometry).map(polygon => {
     const ring = polygon[0]
     const bounds = boundsOf(ring)
@@ -67,6 +67,9 @@ function layerEnclaves(features) {
       })
     }
   })
+  // The later of two features by country code; position settles a shared code.
+  const codeOf = index => String(features[index].properties?.code ?? "")
+  const last = (a, b) => codeOf(a) > codeOf(b) || (codeOf(a) === codeOf(b) && a > b) ? a : b
   const order = []
   const placed = new Set()
   while (order.length < features.length) {
@@ -75,10 +78,12 @@ function layerEnclaves(features) {
     let next = waiting.find(index => !blocking(index).length)
     if (next === undefined) {
       // Every waiting feature is held up by a loop of exclaves: walk to the loop
-      // and let its first-listed member go first.
-      const path = [waiting[0]]
-      while (!path.includes(blocking(path.at(-1))[0])) path.push(blocking(path.at(-1))[0])
-      next = Math.min(...path.slice(path.indexOf(blocking(path.at(-1))[0])))
+      // and let one member go first. Which one depends on country codes alone,
+      // so the order the file arrived in never changes the outcome.
+      const path = [waiting.reduce(last)]
+      const blocker = index => blocking(index).reduce(last)
+      while (!path.includes(blocker(path.at(-1)))) path.push(blocker(path.at(-1)))
+      next = path.slice(path.indexOf(blocker(path.at(-1)))).reduce(last)
       console.log(`${path.map(index => features[index].properties.code).join(", ")}: exclaves of each other`)
     }
     placed.add(next)
