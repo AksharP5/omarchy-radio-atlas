@@ -54,4 +54,21 @@ for (const arrival of ["ABCD", "BACD"]) {
   assert.deepEqual(above[codes(layered).indexOf("A")], [], arrival)
 }
 
+// Two entries sharing a code and holding an exclave of each other: their
+// shapes settle which goes first, so repeated runs keep both in place.
+{
+  const entry = (name, home, exclave) => ({
+    type: "Feature",
+    properties: { code: "AA", name },
+    geometry: { type: "MultiPolygon", coordinates: [square(home, 0, 10), square(exclave, 2, 1)] }
+  })
+  const x = entry("X", 0, 22), y = entry("Y", 20, 2)
+  const names = features => features.map(feature => feature.properties.name).join("")
+  const first = layer([x, y]), second = layer(first.layered), other = layer([y, x])
+  assert.equal(names(second.layered), names(first.layered))
+  assert.equal(names(other.layered), names(first.layered))
+  assert.deepEqual(second.above, first.above)
+  assert.deepEqual(other.above, first.above)
+}
+
 console.log("layer-enclaves tests passed")

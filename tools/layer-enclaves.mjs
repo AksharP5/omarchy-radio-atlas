@@ -67,9 +67,16 @@ export function layerEnclaves(features) {
       })
     }
   })
-  // The later of two features by country code; position settles a shared code.
+  // The later of two features by country code. Entries sharing a code are
+  // told apart by their shapes, so the order they arrived in never matters.
   const codeOf = index => String(features[index].properties?.code ?? "")
-  const last = (a, b) => codeOf(a) > codeOf(b) || (codeOf(a) === codeOf(b) && a > b) ? a : b
+  const shapes = new Map()
+  const shapeOf = index => shapes.get(index)
+    ?? shapes.set(index, JSON.stringify(features[index].geometry.coordinates)).get(index)
+  const last = (a, b) => {
+    if (codeOf(a) !== codeOf(b)) return codeOf(a) > codeOf(b) ? a : b
+    return shapeOf(a) > shapeOf(b) ? a : b
+  }
   const order = []
   const placed = new Set()
   while (order.length < features.length) {
