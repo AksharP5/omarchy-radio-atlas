@@ -638,6 +638,16 @@ function mapLocation(row, countries) {
   return { latitude: row.latitude, longitude: row.longitude, estimated: false }
 }
 
+// The point the globe turns to for a station: its dot. Null when it has none.
+function focusLocation(row, countries) {
+  var spot = mapLocation(row, countries)
+  if (!spot) return null
+  var latitude = Number(spot.latitude)
+  var longitude = Number(spot.longitude)
+  if (!isFinite(latitude) || !isFinite(longitude)) return null
+  return { latitude: latitude, longitude: longitude }
+}
+
 function mergeGeoStations(primary, secondary, countries) {
   var rows = mergeStations(primary, secondary, 5500)
   var output = []

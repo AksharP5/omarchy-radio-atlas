@@ -312,14 +312,11 @@ Item {
     activeCountryCode = String(station.countryCode || "").toUpperCase()
     activeCountryName = String(station.country || activeCountryCode)
     if (focusGlobe !== true) return
-    var latitude = Number(station.latitude)
-    var longitude = Number(station.longitude)
-    if (station.latitude !== null && station.longitude !== null
-        && isFinite(latitude) && isFinite(longitude)) {
-      // Turn to the dot, which is not at the listed point when that was stranded.
-      var spot = RadioModel.mapLocation(station, countries)
-      if (spot.estimated) globe.focusCoordinate(spot.latitude, spot.longitude)
-      else globe.focusCoordinate(latitude, longitude)
+    // Turn to the dot, which is not at the listed point when that was missing
+    // or stranded.
+    var spot = RadioModel.focusLocation(station, countries)
+    if (spot) {
+      globe.focusCoordinate(spot.latitude, spot.longitude)
     } else if (activeCountryCode) {
       globe.focusCountry(activeCountryCode)
     }

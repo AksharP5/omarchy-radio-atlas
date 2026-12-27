@@ -382,6 +382,20 @@ assert.equal(strandedGerman[2].estimatedLocation, undefined)
   assert.equal(model.mapLocation({ uuid: "nowhere", countryCode: "QQ", latitude: null, longitude: null }, countries), null)
 }
 
+// The globe turns to where the dot is drawn, as plain numbers: also for a
+// station listed without a point, whose dot is placed inside its country.
+{
+  const unlisted = { uuid: "no-point", countryCode: "DE", latitude: null, longitude: null }
+  const dot = model.mergeGeoStations([], [unlisted], countries)[0]
+  assert.equal(dot.estimatedLocation, true)
+  const focus = model.focusLocation(unlisted, countries)
+  assert.deepEqual([focus.latitude, focus.longitude], [dot.latitude, dot.longitude])
+  const listed = model.focusLocation({ uuid: "azores", countryCode: "PT", latitude: "37.78", longitude: "-25.5" }, countries)
+  assert.deepEqual([listed.latitude, listed.longitude], [37.78, -25.5])
+  assert.equal(model.focusLocation({ uuid: "nowhere", countryCode: "QQ", latitude: null, longitude: null }, countries), null)
+  assert.equal(model.focusLocation({ uuid: "garbled", countryCode: "QQ", latitude: "north", longitude: 3 }, countries), null)
+}
+
 // Remembered answers are dropped once there are too many of them, so a panel
 // left open through many searches does not keep every point it ever judged.
 {
