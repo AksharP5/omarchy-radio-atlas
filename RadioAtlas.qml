@@ -316,7 +316,10 @@ Item {
     var longitude = Number(station.longitude)
     if (station.latitude !== null && station.longitude !== null
         && isFinite(latitude) && isFinite(longitude)) {
-      globe.focusCoordinate(latitude, longitude)
+      // Turn to the dot, which is not at the listed point when that was stranded.
+      var spot = RadioModel.mapLocation(station, countries)
+      if (spot.estimated) globe.focusCoordinate(spot.latitude, spot.longitude)
+      else globe.focusCoordinate(latitude, longitude)
     } else if (activeCountryCode) {
       globe.focusCountry(activeCountryCode)
     }

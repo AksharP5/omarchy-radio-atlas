@@ -368,6 +368,33 @@ assert.equal(strandedGerman[2].estimatedLocation, undefined)
   assert.equal(unproven[0].estimatedLocation, true, "only true counts as checked")
 }
 
+// Playing a station turns the globe to its dot: a moved dot's new position, a
+// kept dot's listed one. A station with no listed point has none here.
+{
+  const moved = { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982 }
+  const dot = model.mergeGeoStations([], [moved], countries)[0]
+  const spot = model.mapLocation(moved, countries)
+  assert.deepEqual([spot.latitude, spot.longitude, spot.estimated], [dot.latitude, dot.longitude, true])
+  const kept = model.mapLocation({ uuid: "azores", countryCode: "PT", latitude: 37.78, longitude: -25.5 }, countries)
+  assert.deepEqual([kept.latitude, kept.longitude, kept.estimated], [37.78, -25.5, false])
+  const checked = model.mapLocation(Object.assign({ locationChecked: true }, moved), countries)
+  assert.deepEqual([checked.latitude, checked.longitude, checked.estimated], [moved.latitude, moved.longitude, false])
+  assert.equal(model.mapLocation({ uuid: "nowhere", countryCode: "QQ", latitude: null, longitude: null }, countries), null)
+}
+
+// Remembered answers are dropped once there are too many of them, so a panel
+// left open through many searches does not keep every point it ever judged.
+{
+  const island = [{
+    properties: { code: "WW", name: "Small Island" },
+    geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }
+  }]
+  for (let i = 0; i < 25000; i++) model.strandedLocation(island, "WW", -60 + i / 1000, 150)
+  assert.ok(Object.keys(model.strandedResults).length <= 20000)
+  assert.equal(model.strandedLocation(island, "WW", -60, 150), true)
+  assert.equal(model.strandedLocation(island, "WW", 0.5, 0.4), false)
+}
+
 // The coast is its edges, not only its corners: a point 234 km from the middle
 // of a long edge, but more than 300 km from every corner, is near the coast.
 {

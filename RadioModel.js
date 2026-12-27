@@ -508,6 +508,8 @@ var strandedShore = 300
 var strandedFeatures = null
 var strandedOutlines = ({})
 var strandedResults = ({})
+var strandedCount = 0
+var strandedLimit = 20000
 
 // An outline as unit vectors: the corners, and for each edge the pole of its
 // great circle plus two vectors bounding the lune that holds the edge.
@@ -559,6 +561,7 @@ function countryOutline(features, code) {
     strandedFeatures = features
     strandedOutlines = ({})
     strandedResults = ({})
+    strandedCount = 0
   }
   var cacheKey = code === null ? "*" : "$" + code
   if (strandedOutlines[cacheKey] === undefined)
@@ -606,6 +609,13 @@ function strandedLocation(features, code, latitude, longitude) {
 
   var cacheKey = wanted + ":" + latitude + ":" + longitude
   if (strandedResults[cacheKey] === undefined) {
+    // Lists come and go while the map stays; start again rather than keep
+    // every point ever judged.
+    if (strandedCount >= strandedLimit) {
+      strandedResults = ({})
+      strandedCount = 0
+    }
+    strandedCount += 1
     strandedResults[cacheKey] = !outlineWithin(outline, latitude, longitude, strandedDistance)
       && countryAt(features, latitude, longitude) === null
       && !outlineWithin(countryOutline(features, null), latitude, longitude, strandedShore)
@@ -613,24 +623,33 @@ function strandedLocation(features, code, latitude, longitude) {
   return strandedResults[cacheKey]
 }
 
+// Where a station's dot is drawn: its listed point, or a point inside its
+// country when it has none or the listed one is stranded. Null when neither
+// is known.
+function mapLocation(row, countries) {
+  var missing = row.latitude === null || row.longitude === null
+  if (missing || (row.locationChecked !== true
+      && strandedLocation(countries, row.countryCode, row.latitude, row.longitude))) {
+    var estimate = estimatedCountryLocation(countries, row.countryCode, row.uuid)
+    if (estimate) return { latitude: estimate.latitude, longitude: estimate.longitude, estimated: true }
+    // Keep the listed point when the country has no shape to fall back on.
+    if (missing) return null
+  }
+  return { latitude: row.latitude, longitude: row.longitude, estimated: false }
+}
+
 function mergeGeoStations(primary, secondary, countries) {
   var rows = mergeStations(primary, secondary, 5500)
   var output = []
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
-    var missing = row.latitude === null || row.longitude === null
-    if (!missing && row.locationChecked !== true
-        && strandedLocation(countries, row.countryCode, row.latitude, row.longitude)) {
-      // Keep the listed point when the country has no shape to fall back on.
-      missing = estimatedCountryLocation(countries, row.countryCode, row.uuid) !== null
-    }
-    if (missing) {
-      var estimate = estimatedCountryLocation(countries, row.countryCode, row.uuid)
-      if (!estimate) continue
+    var spot = mapLocation(row, countries)
+    if (!spot) continue
+    if (spot.estimated) {
       var estimated = ({})
       for (var key in row) estimated[key] = row[key]
-      estimated.latitude = estimate.latitude
-      estimated.longitude = estimate.longitude
+      estimated.latitude = spot.latitude
+      estimated.longitude = spot.longitude
       estimated.estimatedLocation = true
       output.push(estimated)
     } else {
