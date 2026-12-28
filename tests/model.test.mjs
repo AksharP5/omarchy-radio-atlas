@@ -183,7 +183,21 @@ for (const [code, latitude, longitude] of [["VA", 41.902, 12.434], ["SM", 43.94,
   assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} on the detailed map`)
 }
 
-// The globe fills outer rings only, so a country lying wholly inside another's
+// A lifted polygon is drawn after every country, so a point in it belongs to its
+// own country even where a later country covers the same ground.
+{
+  const square = (code, longitude) => ({ properties: { code }, geometry: { type: "Polygon", coordinates: [[
+    [longitude - 3, -3], [longitude + 3, -3], [longitude + 3, 3], [longitude - 3, 3], [longitude - 3, -3]]] } })
+  const first = square("AA", 0)
+  first.geometry = { type: "MultiPolygon", coordinates: [first.geometry.coordinates, square("AA", 20).geometry.coordinates] }
+  const map = [first, square("BB", 20), square("CC", 0)]
+  assert.equal(model.countryAt(map, 0, 20).code, "BB")
+  first.properties.lifted = [1]
+  assert.equal(model.countryAt(map, 0, 20).code, "AA")
+  assert.equal(model.countryAt(map, 0, 0).code, "CC", "its other polygons keep their place")
+  assert.equal(model.countryAt(map, 0, 40), null)
+}
+
 // outline is drawn after it. Armenia and Azerbaijan each hold an exclave of the
 // other, so one of the two cannot be: the exclave of the first is listed as
 // lifted, and the globe draws it again after every country.

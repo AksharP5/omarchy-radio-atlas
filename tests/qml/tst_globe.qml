@@ -385,6 +385,22 @@ TestCase {
     compare(item.preparedDetailed.map(function(country) { return country.code + country.rings.length }).join(),
       "AA1,BB1,AA1", "the exclave inside BB is drawn after it")
     compare(item.preparedDetailed[2].rings[0].world, item.prepareCoordinates(exclave[0], false))
+
+    // A click lands on what is drawn on top.
+    var clicked = []
+    item.countryActivated.connect(function(code) { clicked.push(code) })
+    item.globeScale = 2
+    item.centreLatitude = 0
+    item.centreLongitude = 20
+    item.activateAt(item.width / 2, item.height / 2)
+    item.centreLongitude = 0
+    item.activateAt(item.width / 2, item.height / 2)
+    compare(clicked.join(), "AA,AA", "the exclave, then the country itself")
+    first.properties.lifted = []
+    item.countries = [first, squareCountry("BB", 20, 0)]
+    item.centreLongitude = 20
+    item.activateAt(item.width / 2, item.height / 2)
+    compare(clicked.join(), "AA,AA,BB", "unlifted, the exclave is under BB")
   }
 
   function test_hiddenAndOffCanvasCountriesAreNotDrawn() {
