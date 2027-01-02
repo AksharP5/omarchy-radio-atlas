@@ -927,7 +927,8 @@ Item {
     y: Math.min(root.height - height - 8, Math.max(8, anchorY + 14))
     width: landing
       ? Math.min(280, Math.max(0, root.width - 16))
-      : Math.min(280, Math.max(0, root.width - 16), tooltipText.implicitWidth + 20)
+      : Math.min(280, Math.max(0, root.width - 16),
+        Math.max(tooltipText.implicitWidth, tooltipDown.visible ? tooltipDown.implicitWidth : 0) + 20)
     height: tooltipContent.implicitHeight + 14
     color: Qt.rgba(root.backgroundColor.r, root.backgroundColor.g, root.backgroundColor.b, 0.94)
     border.color: root.withAlpha(root.outlineColor, 0.5)
@@ -947,7 +948,6 @@ Item {
           ? (tooltip.landing ? "Landed near · " : "") + tooltip.station.name
             + (!tooltip.landing && tooltip.station.estimatedLocation === true
               ? " · Approximate location" : "")
-            + (tooltip.station.isDown === true ? " · Down" : "")
           : ""
         textFormat: Text.PlainText
         color: root.textColor
@@ -965,6 +965,20 @@ Item {
         color: root.withAlpha(root.textColor, 0.66)
         font.family: root.fontFamily
         font.pixelSize: root.tooltipDetailFontSize
+      }
+
+      // On its own line, so a long name cannot push it out of sight.
+      Text {
+        id: tooltipDown
+        objectName: "tooltipDown"
+        width: parent.width
+        visible: !!tooltip.station && tooltip.station.isDown === true
+        text: "Down"
+        textFormat: Text.PlainText
+        color: root.withAlpha(root.textColor, 0.66)
+        font.family: root.fontFamily
+        font.pixelSize: root.tooltipDetailFontSize
+        elide: Text.ElideRight
       }
     }
   }

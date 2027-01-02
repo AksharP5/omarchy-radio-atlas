@@ -3,7 +3,7 @@ import fs from "node:fs"
 import vm from "node:vm"
 
 const source = fs.readFileSync(new URL("../RadioAtlas.qml", import.meta.url), "utf8")
-const functions = source.match(/  function (?:applyPlayerState|playerGeneration|playSelected|playlistScope|playStation|playPendingStation|cancelPendingFetch|cancelPendingPlay|stopPlayer|tuneRandom|startFetch|showWorld|showFavorites|checkSavedStations|previewSearch|search|browseCountry|setStationList)\([\s\S]*?\n  \}/g).join("\n")
+const functions = source.match(/  function (?:applyPlayerState|playerGeneration|playSelected|playlistScope|playStation|playPendingStation|cancelPendingFetch|cancelPendingPlay|stopPlayer|tuneRandom|startFetch|showWorld|showFavorites|checkSavedStations|startSavedCheck|previewSearch|search|browseCountry|setStationList)\([\s\S]*?\n  \}/g).join("\n")
 const complete = source.match(/id: fetchProcess[\s\S]*?onExited: function\(exitCode\) \{([\s\S]*?)\n    \}\n  \}/)[1]
 const stopComplete = source.match(/id: stopProcess[\s\S]*?onExited: function\(exitCode\) \{([\s\S]*?)\n    \}\n  \}/)[1]
 const playerComplete = source.match(/id: playerActionProcess[\s\S]*?onExited: function\(exitCode\) \{([\s\S]*?)\n    \}\n  \}/)[1]
@@ -80,6 +80,9 @@ function session() {
     },
     downCheckProcess: { running: false, command: [] },
     downCheckOutput: "",
+    savedStationsLoaded: true,
+    savedCheckWaiting: false,
+    savedCheckQueue: [],
     fetchProcess: {
       command: [],
       get running() { return this.active || false },

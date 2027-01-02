@@ -692,34 +692,45 @@ function stationDetails(station, tagLimit) {
   return joinParts([stationMeta(station)].concat(tags ? tags.split(" · ") : []))
 }
 
-// The ids of saved stations, as one directory lookup: each once, and no longer
-// than the helper accepts.
-function savedStationLookup(stations) {
+// The ids of saved stations, each once, as directory lookups no longer than the
+// helper accepts.
+function savedStationLookups(stations) {
   var rows = Array.isArray(stations) ? stations : []
   var seen = ({})
-  var ids = []
-  var length = 0
+  var lookups = []
+  var lookup = ""
   for (var i = 0; i < rows.length; i++) {
     var uuid = rows[i] && typeof rows[i].uuid === "string" ? rows[i].uuid : ""
     if (!/^[0-9A-Fa-f-]{20,64}$/.test(uuid) || seen[uuid]) continue
-    if (length + uuid.length + (ids.length > 0 ? 1 : 0) > 4096) break
     seen[uuid] = true
-    length += uuid.length + (ids.length > 0 ? 1 : 0)
-    ids.push(uuid)
+    if (lookup && lookup.length + 1 + uuid.length > 4096) {
+      lookups.push(lookup)
+      lookup = ""
+    }
+    lookup += (lookup ? "," : "") + uuid
   }
-  return ids.join(",")
+  if (lookup) lookups.push(lookup)
+  return lookups
 }
 
-// Which looked-up stations failed their last check, by id.
-function downStatus(stations) {
+// Which saved stations failed their last check, by id: what was known, updated
+// with the stations just looked up. Returns what was known if nothing changed.
+function downStatus(stations, known) {
   var rows = Array.isArray(stations) ? stations : []
   var status = ({})
+  var changed = false
+  for (var uuid in known) status[uuid] = known[uuid]
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
-    if (!row || typeof row.uuid !== "string" || row.isDown !== true) continue
-    status[row.uuid] = typeof row.downSince === "string" ? row.downSince : ""
+    if (!row || typeof row.uuid !== "string") continue
+    var since = row.isDown !== true ? undefined
+      : (typeof row.downSince === "string" ? row.downSince : "")
+    if (status[row.uuid] === since) continue
+    changed = true
+    if (since === undefined) delete status[row.uuid]
+    else status[row.uuid] = since
   }
-  return status
+  return changed ? status : known
 }
 
 // Saved stations with the latest check applied. A saved copy never decides

@@ -171,15 +171,25 @@ assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", isDown: "true"
   const a = "11111111-1234-1234-1234-123456789abc"
   const b = "22222222-1234-1234-1234-123456789abc"
   // Only ids the directory can look up are asked about, each once, within the lookup limit.
-  assert.equal(model.savedStationLookup([{ uuid: a }, { uuid: "not an id" }, { uuid: b }, { uuid: a }, null]),
-    a + "," + b)
-  assert.equal(model.savedStationLookup([]), "")
-  const many = Array.from({ length: 300 }, (_, i) => ({ uuid: String(i).padStart(8, "0") + "-1234-1234-1234-123456789abc" }))
-  const lookup = model.savedStationLookup(many)
-  assert.ok(lookup.length <= 4096 && lookup.split(",").length > 100)
+  const lookupsFor = stations => Array.from(model.savedStationLookups(stations))
+  assert.deepEqual(lookupsFor([{ uuid: a }, { uuid: "not an id" }, { uuid: b }, { uuid: a }, null]), [a + "," + b])
+  assert.deepEqual(lookupsFor([]), [])
+  const many = Array.from({ length: 500 }, (_, i) => ({ uuid: String(i).padStart(8, "0") + "-1234-1234-1234-123456789abc" }))
+  const lookups = lookupsFor(many)
+  assert.ok(lookups.every(lookup => lookup.length <= 4096))
+  assert.deepEqual(lookups.join(",").split(","), many.map(station => station.uuid), "Ask about every favorite")
+  assert.equal(lookups.length, 5)
   // A saved copy never decides whether a station is down; only the latest check does.
   const saved = [{ uuid: a, name: "A", isDown: true, downSince: "2026-01-01" }, { uuid: b, name: "B" }]
-  const status = model.downStatus([{ uuid: b, isDown: true, downSince: "2026-12-20" }, { uuid: a }])
+  const status = model.downStatus([{ uuid: b, isDown: true, downSince: "2026-12-20" }, { uuid: a }], {})
+  // Each lookup covers some saved stations: the others keep what was known, and
+  // one that plays again loses its mark.
+  const later = model.downStatus([{ uuid: a, isDown: true }], status)
+  assert.deepEqual({ ...later }, { [b]: "2026-12-20", [a]: "" })
+  assert.deepEqual({ ...model.downStatus([{ uuid: b }], later) }, { [a]: "" })
+  assert.deepEqual({ ...later }, { [b]: "2026-12-20", [a]: "" }, "Leave the earlier status as it was")
+  assert.equal(model.downStatus([{ uuid: b, isDown: true, downSince: "2026-12-20" }], later), later,
+    "The same answer again changes nothing")
   const marked = model.withDownStatus(saved, status)
   assert.deepEqual(JSON.parse(JSON.stringify(marked)),
     [{ uuid: a, name: "A" }, { uuid: b, name: "B", isDown: true, downSince: "2026-12-20" }])

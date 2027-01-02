@@ -540,4 +540,19 @@ TestCase {
       }
     }
   }
+
+  function test_tooltipKeepsTheDownMarkWithALongName() {
+    var label = findChild(globe, "tooltipDown")
+    verify(label)
+    var name = "A station name that is much too long to fit on one line of the globe tooltip"
+    globe.hoveredStation = { uuid: "down", name: name, estimatedLocation: true, isDown: true }
+    verify(label.visible)
+    compare(label.text, "Down")
+    compare(label.truncated, false)
+    globe.hoveredStation = { uuid: "down", name: "X", isDown: true }
+    compare(label.truncated, false)
+    globe.hoveredStation = { uuid: "up", name: name }
+    compare(label.visible, false)
+    globe.hoveredStation = null
+  }
 }
