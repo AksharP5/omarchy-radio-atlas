@@ -262,6 +262,8 @@ Item {
     }
     panel.visible = true
     fetchError = ""
+    // A saved list that is still shown is checked again once it is read.
+    if (savedMode) savedCheckWaiting = true
     loadState()
     if (payload.action === "random") {
       if (worldStations.length === 0) showWorld()

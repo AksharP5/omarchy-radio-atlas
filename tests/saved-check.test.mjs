@@ -3,7 +3,7 @@ import fs from "node:fs"
 import vm from "node:vm"
 
 const source = fs.readFileSync(new URL("../RadioAtlas.qml", import.meta.url), "utf8")
-const functions = source.match(/  function (?:checkSavedStations|startSavedCheck|applyLocalState)\([\s\S]*?\n  \}/g).join("\n")
+const functions = source.match(/  function (?:checkSavedStations|startSavedCheck|applyLocalState|openWindow)\([\s\S]*?\n  \}/g).join("\n")
 const stateExited = source.match(/id: stateProcess[\s\S]*?onExited: function\(exitCode\) \{([\s\S]*?)\n    \}\n  \}/)[1]
 const checkExited = source.match(/id: downCheckProcess[\s\S]*?onExited: function\(exitCode\) \{([\s\S]*?)\n    \}\n  \}/)[1]
 const model = vm.createContext({})
@@ -22,6 +22,9 @@ function session({ favorites = [], recent = [], loaded = true } = {}) {
     savedDown: {}, downCheckOutput: "", output: "",
     pendingFavoriteRequests: [], localReloadPending: false,
     refreshLocalSelection() {},
+    get savedMode() { return this.mode === "favorites" || this.mode === "recent" },
+    panel: { visible: true }, worldStations: [{}], keyCatcher: { forceActiveFocus() {} },
+    loadState() {}, showWorld() {}, tuneRandom() {}, scheduleWorldExpansion() {},
     stateProcess: { action: "get" },
     downCheckProcess: {
       command: [],
@@ -116,11 +119,27 @@ const cases = {
     run.finish([down(b)])
     assert.deepEqual(run.down(), ids([a, b]))
     run.open("favorites")
-    run.finish([], 1)
+    run.finish([a], 1)
     assert.deepEqual(run.down(), ids([a, b]), "A failed lookup says nothing")
     run.open("favorites")
     run.finish([a])
     assert.deepEqual(run.down(), [b.uuid], "A station that plays again loses its mark")
+  },
+  "reopening the window on a saved list checks it again"() {
+    const [a] = range(0, 1)
+    const run = session({ favorites: [a] })
+    run.open("favorites")
+    run.finish([down(a)])
+    run.context.openWindow("{}")
+    assert.equal(run.lookups.length, 1, "Wait for the saved stations to be read again")
+    run.load()
+    assert.equal(run.lookups.length, 2)
+    run.finish([a])
+    assert.deepEqual(run.down(), [])
+    run.context.mode = "world"
+    run.context.openWindow("{}")
+    run.load()
+    assert.equal(run.lookups.length, 2, "Nothing to check for the other lists")
   },
 }
 
