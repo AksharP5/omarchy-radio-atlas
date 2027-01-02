@@ -251,17 +251,26 @@ function nextCountryDetail(detailed, scale, enterScale, exitScale) {
   return scale >= (detailed ? exitScale : enterScale)
 }
 
+// Later features are drawn over earlier ones, so the last match is the one on
+// top: a small territory listed after the coarse outline that swallows it. The
+// polygons a feature lists as lifted are drawn after every country (Globe.qml),
+// so they are looked at first.
 function countryAt(features, latitude, longitude) {
   var rows = Array.isArray(features) ? features : []
-  for (var i = 0; i < rows.length; i++) {
-    var feature = rows[i]
-    if (!feature || !feature.geometry) continue
-    var geometry = feature.geometry
-    var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
-    if (!Array.isArray(polygons)) continue
+  for (var pass = 0; pass < 2; pass++) {
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var feature = rows[i]
+      if (!feature || !feature.geometry) continue
+      var geometry = feature.geometry
+      var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
+      if (!Array.isArray(polygons)) continue
+      var lifted = feature.properties && Array.isArray(feature.properties.lifted) ? feature.properties.lifted : []
+      if (pass === 0 && lifted.length === 0) continue
 
-    for (var p = 0; p < polygons.length; p++) {
-      if (pointInPolygon(longitude, latitude, polygons[p])) return feature.properties || null
+      for (var p = 0; p < polygons.length; p++) {
+        if ((pass === 0) !== (lifted.indexOf(p) >= 0)) continue
+        if (pointInPolygon(longitude, latitude, polygons[p])) return feature.properties || null
+      }
     }
   }
   return null
