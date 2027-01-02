@@ -111,9 +111,20 @@ Item {
   readonly property string favoriteSelectionPath: runtimePath + "/favorite-selection.json"
   readonly property string historySelectionPath: runtimePath + "/history-selection.json"
 
-  readonly property var displayStations: mode === "favorites"
-    ? favorites
+  // Saved stations that failed the directory's last check, by id.
+  property var savedDown: ({})
+  property string downCheckOutput: ""
+  // Lookups still to run, as { list, lookup }.
+  property var savedCheckQueue: []
+  property bool savedStationsLoaded: false
+  property bool savedCheckWaiting: false
+  readonly property bool savedMode: mode === "favorites" || mode === "recent"
+  // The list shows these and marks its rows itself: a new array would send it
+  // back to the top each time a check finds something.
+  readonly property var listStations: mode === "favorites" ? favorites
     : (mode === "recent" ? recent : results)
+  readonly property var displayStations: savedMode
+    ? RadioModel.withDownStatus(listStations, savedDown) : listStations
   readonly property var currentGeoStations:
     RadioModel.mergeGeoStations(worldStations, displayStations, countries)
   readonly property string playingStationName: playingStation
@@ -251,6 +262,9 @@ Item {
     }
     panel.visible = true
     fetchError = ""
+    // The saved stations are read again; a list of them still shown is then checked.
+    savedStationsLoaded = false
+    if (savedMode) savedCheckWaiting = true
     loadState()
     if (payload.action === "random") {
       if (worldStations.length === 0) showWorld()
@@ -421,6 +435,34 @@ Item {
     if (refresh !== false) startFetch("world", "")
   }
 
+  // Listings leave out stations that stopped playing, so a saved one is the
+  // only kind that can have gone quiet. Ask about the list being shown.
+  function checkSavedStations() {
+    savedCheckWaiting = false
+    if (mode !== "favorites" && mode !== "recent") return
+    if (!savedStationsLoaded) {
+      savedCheckWaiting = true
+      return
+    }
+    // This list goes first, in place of what was still to run for it.
+    var list = mode
+    var running = downCheckProcess.running ? downCheckProcess.command[2] : ""
+    savedCheckQueue = RadioModel.savedStationLookups(list === "favorites" ? favorites : recent)
+      .filter(function(lookup) { return lookup !== running })
+      .map(function(lookup) { return { list: list, lookup: lookup } })
+      .concat(savedCheckQueue.filter(function(entry) { return entry.list !== list }))
+    startSavedCheck()
+  }
+
+  function startSavedCheck() {
+    if (downCheckProcess.running || savedCheckQueue.length === 0) return
+    var next = savedCheckQueue[0]
+    savedCheckQueue = savedCheckQueue.slice(1)
+    downCheckOutput = ""
+    downCheckProcess.command = [fetchPath, "resolve", next.lookup]
+    downCheckProcess.running = true
+  }
+
   function showFavorites() {
     searchDebounce.stop()
     cancelPendingFetch()
@@ -430,6 +472,7 @@ Item {
     fetchError = ""
     localError = ""
     setSelection(favorites.length > 0 ? 0 : -1)
+    checkSavedStations()
   }
 
   function showRecent() {
@@ -441,6 +484,7 @@ Item {
     fetchError = ""
     localError = ""
     setSelection(recent.length > 0 ? 0 : -1)
+    checkSavedStations()
   }
 
   function previewSearch(text) {
@@ -1169,6 +1213,27 @@ Item {
   }
 
   RadioProcess {
+    id: downCheckProcess
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.downCheckOutput = text
+    }
+    onExited: function(exitCode) {
+      var output = root.downCheckOutput
+      root.downCheckOutput = ""
+      Qt.callLater(root.startSavedCheck)
+      // A failed lookup says nothing either way, so keep what was known.
+      if (exitCode !== 0) return
+      try {
+        var checked = JSON.parse(output || "[]")
+        if (Array.isArray(checked)) root.savedDown = RadioModel.downStatus(checked, root.savedDown)
+      } catch (error) {
+      }
+    }
+  }
+
+  RadioProcess {
     id: worldExpandProcess
     command: []
     stdout: StdioCollector {
@@ -1406,6 +1471,10 @@ Item {
       } else {
         root.localError = stateProcess.action === "favorite"
           ? "Favorite could not be updated" : "Saved stations could not be loaded"
+      }
+      if (stateProcess.action === "get") {
+        root.savedStationsLoaded = true
+        if (root.savedCheckWaiting) root.checkSavedStations()
       }
 
       if (root.pendingFavoriteRequests.length > 0) {
@@ -1971,7 +2040,7 @@ Item {
             anchors.top: tabs.bottom
             anchors.bottom: playerPanel.top
             clip: true
-            model: root.displayStations
+            model: root.listStations
             currentIndex: root.selectedIndex
             boundsBehavior: Flickable.StopAtBounds
             cacheBuffer: 500
@@ -2002,6 +2071,8 @@ Item {
               id: stationRow
               required property var modelData
               required property int index
+              readonly property var station: root.savedMode
+                ? RadioModel.withDownStatus([modelData], root.savedDown)[0] : modelData
               readonly property real selectionWidth: rowMouse.width
 
               width: stationList.width
@@ -2012,7 +2083,7 @@ Item {
                   ? Style.hoverFillFor(root.foreground, root.accent)
                   : "transparent")
 
-              Accessible.name: modelData.name + ", " + RadioModel.stationMeta(modelData)
+              Accessible.name: modelData.name + ", " + RadioModel.stationMeta(station)
               Accessible.role: Accessible.ListItem
               Accessible.selected: root.selectedIndex === index
               Accessible.onPressAction: {
@@ -2052,7 +2123,7 @@ Item {
                 text: RadioModel.cleanText(stationRow.modelData.name)
                 horizontalAlignment: Text.AlignLeft
                 textFormat: Text.PlainText
-                color: root.foreground
+                color: stationRow.station.isDown === true ? root.dim : root.foreground
                 font.family: Style.font.menuFamily
                 font.pixelSize: Style.font.body
                 font.bold: root.playingStationUuid === stationRow.modelData.uuid
@@ -2066,7 +2137,7 @@ Item {
                 anchors.rightMargin: Style.spacing.sm
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Style.space(9)
-                text: RadioModel.stationDetails(stationRow.modelData, 2)
+                text: RadioModel.stationDetails(stationRow.station, 2)
                 horizontalAlignment: Text.AlignLeft
                 textFormat: Text.PlainText
                 color: root.dim

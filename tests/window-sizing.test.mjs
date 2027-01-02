@@ -71,6 +71,9 @@ TestCase {
   property var startedCommands: []
   property var shownSizes: []
   property int worldExpansionMisses: 0
+  property bool savedMode: false
+  property bool savedCheckWaiting: false
+  property bool savedStationsLoaded: false
   property var worldStations: [{}]
   property string fetchError: ""
   property int randomRequests: 0

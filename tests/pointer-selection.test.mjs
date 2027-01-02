@@ -56,6 +56,9 @@ TestCase {
   visible: true
   when: windowShown
   property var displayStations: []
+  property var listStations: displayStations
+  property bool savedMode: false
+  property var savedDown: ({})
   property int selectedIndex: -1
   property var selectedStation: null
   property bool keyboardSelectionVisible: false
@@ -96,6 +99,8 @@ TestCase {
 
   function init() {
     outputMenuOpen = false
+    savedMode = false
+    savedDown = ({})
     mouseMove(root, 300, 230)
     displayStations = Array.from({ length: 20 }, function(_, i) {
       return { uuid: "row-" + i, name: "Station " + (i + 1) }
@@ -106,6 +111,24 @@ TestCase {
     keyCatcher.forceActiveFocus()
     waitForPolish(stationList)
     wait(30)
+  }
+
+  function test_statusCheckKeepsTheListWhereItIs() {
+    savedMode = true
+    setSelection(9)
+    stationList.contentY = 500
+    waitForPolish(stationList)
+    var row = stationList.itemAtIndex(9)
+    compare(row.station.isDown, undefined)
+    savedDown = ({ "row-9": "2026-12-20" })
+    wait(30)
+    compare(stationList.contentY, 500, "A status check must not scroll the list")
+    compare(stationList.currentIndex, 9)
+    compare(stationList.itemAtIndex(9), row, "Keep the row instead of building a new list")
+    compare(row.station.isDown, true)
+    verify(row.Accessible.name.indexOf("Down since 2026-12-20") >= 0, row.Accessible.name)
+    savedDown = ({})
+    compare(row.station.isDown, undefined)
   }
 
   function pressDownSixTimes() {
