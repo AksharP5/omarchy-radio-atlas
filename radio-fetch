@@ -7,6 +7,7 @@ runtime_dir="$XDG_RUNTIME_DIR/omarchy-radio-atlas"
 cache_root=${XDG_CACHE_HOME:-$HOME/.cache}
 cache_dir="$cache_root/omarchy-radio-atlas"
 country_cache_dir="$cache_dir/countries"
+place_index="$cache_dir/places.sqlite"
 install -d -m 700 "$runtime_dir" "$cache_dir" "$country_cache_dir"
 
 world_file="$runtime_dir/world.json"
@@ -163,6 +164,33 @@ publish_world_cache() {
   publish_copy "$world_cache_file" "$results_file"
 }
 
+# Give stations a likely position. Without the town index, or if the helper
+# fails, the rows stay as they are and the globe estimates one in the country.
+place_stations() {
+  local rows=$1
+  local placed
+  placed=$(mktemp "$request_dir/placed.XXXXXX")
+  if setpriv --pdeathsig TERM timeout --kill-after=1 10 \
+      python3 "$script_dir/radio-place" < "$rows" > "$placed" && [[ -s $placed ]]; then
+    cat "$placed" > "$rows"
+  fi
+  rm -f "$placed"
+}
+
+refresh_places_in_background() {
+  setsid python3 "$script_dir/radio-run" 300 --independent python3 "$script_dir/radio-place" refresh \
+    </dev/null >/dev/null 2>&1 &
+}
+
+# Cached lists are placed when they are stored, so one from before the current
+# town index is out of date however new it is.
+is_fresh() {
+  local path=$1
+  local minutes=$2
+  [[ ! $place_index -nt $path ]] \
+    && find "$path" -mmin "-$minutes" -print -quit | grep -q .
+}
+
 store_results() {
   local target=$1
   local temporary
@@ -171,6 +199,7 @@ store_results() {
     rm -f "$temporary"
     return 1
   fi
+  place_stations "$temporary"
   mv "$temporary" "$target"
   cat "$target"
 }
@@ -270,8 +299,7 @@ fetch_country() {
   local country_cache_file="$country_cache_dir/$code.json"
   if valid_country_data "$country_cache_file" "$code"; then
     publish_country_cache "$country_cache_file"
-    if ! find "$country_cache_file" -mmin "-$country_cache_minutes" \
-      -print -quit | grep -q .; then
+    if ! is_fresh "$country_cache_file" "$country_cache_minutes"; then
       refresh_country_cache_in_background "$code" "$country_cache_file"
     fi
     return
@@ -298,8 +326,7 @@ fetch_world() {
   if (( cache_valid )); then
     publish_world_cache
     cat "$world_cache_file"
-    if ! find "$world_cache_file" -mmin "-$world_cache_minutes" \
-      -print -quit | grep -q .; then
+    if ! is_fresh "$world_cache_file" "$world_cache_minutes"; then
       refresh_world_cache_in_background
     fi
     return
@@ -394,9 +421,12 @@ resolve_stations() {
   (( ${#uuids} <= 4096 )) || { echo 'Too many station ids' >&2; exit 2; }
 
   local commas=${uuids//[^,]/}
+  local resolved="$request_dir/resolved.json"
   request "$(( ${#commas} + 1 ))" '/json/stations/byuuid' \
     --data-urlencode "uuids=$uuids" \
-    | jq -c "$normalize"
+    | jq -c "$normalize" > "$resolved"
+  place_stations "$resolved"
+  cat "$resolved"
 }
 
 action=${1:-world}
@@ -414,6 +444,7 @@ case "$action" in
     refresh_country_cache "$code" "$country_cache_dir/$code.json"
     ;;
   world)
+    refresh_places_in_background
     fetch_world
     ;;
   country)

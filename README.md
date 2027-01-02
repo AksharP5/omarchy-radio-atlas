@@ -18,7 +18,7 @@ pause, previous, and next controls.
 - Kinetic drag rotation that highlights a nearby station when it settles, plus deep wheel and button zoom on a theme-aware globe
 - A fast cached world view that progressively adds thousands of stations and keeps the session catalog when closed
 - Country stations stay on the session globe and take priority over background signals
-- Country-level map estimates when a station has no published coordinates
+- Likely positions for stations the directory does not place, from the town in their name or their listed state
 - Automatic country focus for the station that is actually playing
 - Current station identity, track metadata, and one-click favoriting in the player
 - Cached station logos in the player and desktop media controls, plus click-to-copy track text
@@ -226,6 +226,38 @@ directly to third-party stations; HTTP streams are unencrypted. Only play
 stations you trust.
 
 Map geometry comes from public-domain Natural Earth data.
+
+### Where dots are placed
+
+Radio Browser gives each station a country, often a state, and sometimes
+coordinates; many have none, a placeholder in the middle of the country or
+state, or a point in the wrong state. Nothing is kept or hosted per station:
+`radio-place` works out a likely place from the entry itself each time a list is
+fetched.
+
+- Published coordinates are kept, unless they are a standard centre point (then
+  they count as none) or far from every town in the listed state with nothing
+  else supporting them (then the station moves into its state). With no state
+  listed, a point over 2,000 km from every town of the country and over 200 km
+  from any town, out at sea or in empty land, counts as none too; a point in a
+  town abroad stays, since there it is more often the country that is wrong.
+- Without coordinates, a station goes to a town in its name, otherwise to a town
+  in its listed state or country, larger towns more often.
+- Positions worked out this way are marked "Approximate location", and the same
+  entry lands in the same place every time.
+
+The town list is GeoNames' `cities5000` with its state names
+([GeoNames](https://www.geonames.org/), CC BY 4.0): about 6 MB, downloaded in the
+background when the window first opens and at most once a month after that. No
+station or personal data is sent. The index built from it takes about 10 MB in
+`~/.cache/omarchy-radio-atlas/places.sqlite`, and saved lists are placed again
+once it is newer than them. Bundled in `assets/place-names.json` are other names
+of states and provinces from Natural Earth (public domain) and the centre points
+directories use as placeholders; it lists no stations.
+
+Until the index exists, or if the download or placement fails, lists are shown
+as they come and anything without coordinates appears at a random point in its
+country.
 
 Station artwork is downloaded once per URL into
 `~/.cache/omarchy-radio-atlas/favicons/raster-v1`, or under `XDG_CACHE_HOME` when set.

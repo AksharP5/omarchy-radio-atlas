@@ -23,3 +23,21 @@ The UI and fetch script share this bundled snapshot, so lookup works offline
 without another network request. Update it when country names or codes change.
 
 Source: https://de1.api.radio-browser.info/json/countries
+
+# Station placement
+
+`radio-place` downloads GeoNames' `cities5000` and `admin1CodesASCII` files at run
+time and builds a local index from them. They are not part of this repository.
+GeoNames data is licensed under Creative Commons Attribution 4.0
+(https://creativecommons.org/licenses/by/4.0/); the index is a selected and
+reorganized copy.
+
+Source: https://download.geonames.org/export/dump/
+
+`place-names.json` is built by `tools/build-place-names.py`. It holds what those
+files lack: local, older, and merged names of states and provinces, taken from
+Natural Earth's Admin 1 data (public domain) and matched to GeoNames area codes,
+and the standard centre points that directories use when only a country or state
+is known. It contains no stations.
+
+Sources: https://www.naturalearthdata.com/ and https://www.geonames.org/
