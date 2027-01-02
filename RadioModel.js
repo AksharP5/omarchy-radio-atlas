@@ -251,17 +251,26 @@ function nextCountryDetail(detailed, scale, enterScale, exitScale) {
   return scale >= (detailed ? exitScale : enterScale)
 }
 
+// Later features are drawn over earlier ones, so the last match is the one on
+// top: a small territory listed after the coarse outline that swallows it. The
+// polygons a feature lists as lifted are drawn after every country (Globe.qml),
+// so they are looked at first.
 function countryAt(features, latitude, longitude) {
   var rows = Array.isArray(features) ? features : []
-  for (var i = 0; i < rows.length; i++) {
-    var feature = rows[i]
-    if (!feature || !feature.geometry) continue
-    var geometry = feature.geometry
-    var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
-    if (!Array.isArray(polygons)) continue
+  for (var pass = 0; pass < 2; pass++) {
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var feature = rows[i]
+      if (!feature || !feature.geometry) continue
+      var geometry = feature.geometry
+      var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
+      if (!Array.isArray(polygons)) continue
+      var lifted = feature.properties && Array.isArray(feature.properties.lifted) ? feature.properties.lifted : []
+      if (pass === 0 && lifted.length === 0) continue
 
-    for (var p = 0; p < polygons.length; p++) {
-      if (pointInPolygon(longitude, latitude, polygons[p])) return feature.properties || null
+      for (var p = 0; p < polygons.length; p++) {
+        if ((pass === 0) !== (lifted.indexOf(p) >= 0)) continue
+        if (pointInPolygon(longitude, latitude, polygons[p])) return feature.properties || null
+      }
     }
   }
   return null
@@ -498,18 +507,168 @@ function nearestVisibleStation(stations, centreLatitude, centreLongitude, exclud
   return preferred || nearest
 }
 
+// Listed coordinates are sometimes far out at sea while the listing names a
+// country. A point this far from that country, with no mapped land nearby, is
+// treated as a mistake and the station is placed inside its country instead.
+// The map lacks many small islands, so a row that radio-place has checked
+// against its town index ("locationChecked": true) is left to that judgement.
+var strandedDistance = 2000
+var strandedShore = 300
+var strandedFeatures = null
+var strandedOutlines = ({})
+var strandedResults = ({})
+var strandedCount = 0
+var strandedLimit = 20000
+
+// An outline as unit vectors: the corners, and for each edge the pole of its
+// great circle plus two vectors bounding the lune that holds the edge.
+function outlinePoints(features, code) {
+  var corners = []
+  var edges = []
+  for (var i = 0; i < features.length; i++) {
+    var feature = features[i]
+    if (!feature || !feature.geometry || !feature.properties) continue
+    if (code !== null && String(feature.properties.code || "").toUpperCase() !== code) continue
+    var geometry = feature.geometry
+    var polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates
+    if (!Array.isArray(polygons)) continue
+    for (var p = 0; p < polygons.length; p++) {
+      var ring = polygons[p] && polygons[p][0]
+      if (!Array.isArray(ring)) continue
+      var previous = null
+      for (var n = 0; n < ring.length; n++) {
+        var longitude = Number(ring[n][0]) * radians
+        var latitude = Number(ring[n][1]) * radians
+        if (!isFinite(longitude) || !isFinite(latitude)) continue
+        var cosLatitude = Math.cos(latitude)
+        var point = [cosLatitude * Math.cos(longitude), cosLatitude * Math.sin(longitude), Math.sin(latitude)]
+        corners.push(point[0], point[1], point[2])
+        if (previous) {
+          var a = previous
+          var poleX = a[1] * point[2] - a[2] * point[1]
+          var poleY = a[2] * point[0] - a[0] * point[2]
+          var poleZ = a[0] * point[1] - a[1] * point[0]
+          var length = Math.sqrt(poleX * poleX + poleY * poleY + poleZ * poleZ)
+          if (length > 1e-12) {
+            poleX /= length
+            poleY /= length
+            poleZ /= length
+            edges.push(poleX, poleY, poleZ,
+              poleY * a[2] - poleZ * a[1], poleZ * a[0] - poleX * a[2], poleX * a[1] - poleY * a[0],
+              point[1] * poleZ - point[2] * poleY, point[2] * poleX - point[0] * poleZ, point[0] * poleY - point[1] * poleX)
+          }
+        }
+        previous = point
+      }
+    }
+  }
+  return { corners: corners, edges: edges }
+}
+
+function countryOutline(features, code) {
+  if (strandedFeatures !== features) {
+    strandedFeatures = features
+    strandedOutlines = ({})
+    strandedResults = ({})
+    strandedCount = 0
+  }
+  var cacheKey = code === null ? "*" : "$" + code
+  if (strandedOutlines[cacheKey] === undefined)
+    strandedOutlines[cacheKey] = outlinePoints(features, code)
+  return strandedOutlines[cacheKey]
+}
+
+// True when some part of the outline, corner or edge, is within distance km.
+// Distances are along the sphere; a point is near an edge when it is near the
+// edge's great circle and inside the lune that holds the edge.
+function outlineWithin(outline, latitude, longitude, distance) {
+  var phi = latitude * radians
+  var lambda = longitude * radians
+  var x = Math.cos(phi) * Math.cos(lambda)
+  var y = Math.cos(phi) * Math.sin(lambda)
+  var z = Math.sin(phi)
+  var angle = Math.min(Math.PI, distance / 6371)
+  var near = Math.cos(angle)
+  var corners = outline.corners
+  for (var i = 0; i < corners.length; i += 3) {
+    if (x * corners[i] + y * corners[i + 1] + z * corners[i + 2] >= near) return true
+  }
+  var across = Math.sin(Math.min(Math.PI / 2, angle))
+  var edges = outline.edges
+  for (var e = 0; e < edges.length; e += 9) {
+    var off = x * edges[e] + y * edges[e + 1] + z * edges[e + 2]
+    if (off > across || off < -across) continue
+    if (x * edges[e + 3] + y * edges[e + 4] + z * edges[e + 5] >= 0
+        && x * edges[e + 6] + y * edges[e + 7] + z * edges[e + 8] >= 0) return true
+  }
+  return false
+}
+
+// A bounding box proves nothing: Russia's spans every longitude. Most stations
+// are within reach of a corner of their own country, which ends the check early.
+function strandedLocation(features, code, latitude, longitude) {
+  if (!Array.isArray(features)) return false
+  var wanted = String(code || "").toUpperCase()
+  latitude = Number(latitude)
+  longitude = Number(longitude)
+  if (!wanted || !isFinite(latitude) || !isFinite(longitude)) return false
+
+  var outline = countryOutline(features, wanted)
+  if (!outline.corners.length) return false
+
+  var cacheKey = wanted + ":" + latitude + ":" + longitude
+  if (strandedResults[cacheKey] === undefined) {
+    // Lists come and go while the map stays; start again rather than keep
+    // every point ever judged.
+    if (strandedCount >= strandedLimit) {
+      strandedResults = ({})
+      strandedCount = 0
+    }
+    strandedCount += 1
+    strandedResults[cacheKey] = !outlineWithin(outline, latitude, longitude, strandedDistance)
+      && countryAt(features, latitude, longitude) === null
+      && !outlineWithin(countryOutline(features, null), latitude, longitude, strandedShore)
+  }
+  return strandedResults[cacheKey]
+}
+
+// Where a station's dot is drawn: its listed point, or a point inside its
+// country when it has none or the listed one is stranded. Null when neither
+// is known.
+function mapLocation(row, countries) {
+  var missing = row.latitude === null || row.longitude === null
+  if (missing || (row.locationChecked !== true
+      && strandedLocation(countries, row.countryCode, row.latitude, row.longitude))) {
+    var estimate = estimatedCountryLocation(countries, row.countryCode, row.uuid)
+    if (estimate) return { latitude: estimate.latitude, longitude: estimate.longitude, estimated: true }
+    // Keep the listed point when the country has no shape to fall back on.
+    if (missing) return null
+  }
+  return { latitude: row.latitude, longitude: row.longitude, estimated: false }
+}
+
+// The point the globe turns to for a station: its dot. Null when it has none.
+function focusLocation(row, countries) {
+  var spot = mapLocation(row, countries)
+  if (!spot) return null
+  var latitude = Number(spot.latitude)
+  var longitude = Number(spot.longitude)
+  if (!isFinite(latitude) || !isFinite(longitude)) return null
+  return { latitude: latitude, longitude: longitude }
+}
+
 function mergeGeoStations(primary, secondary, countries) {
   var rows = mergeStations(primary, secondary, 5500)
   var output = []
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
-    if (row.latitude === null || row.longitude === null) {
-      var estimate = estimatedCountryLocation(countries, row.countryCode, row.uuid)
-      if (!estimate) continue
+    var spot = mapLocation(row, countries)
+    if (!spot) continue
+    if (spot.estimated) {
       var estimated = ({})
       for (var key in row) estimated[key] = row[key]
-      estimated.latitude = estimate.latitude
-      estimated.longitude = estimate.longitude
+      estimated.latitude = spot.latitude
+      estimated.longitude = spot.longitude
       estimated.estimatedLocation = true
       output.push(estimated)
     } else {

@@ -155,6 +155,72 @@ assert.ok(canada.latitude > 40 && canada.latitude < 65)
 assert.ok(canada.longitude > -140 && canada.longitude < -50)
 assert.equal(model.countryCentre(countries, "XX"), null)
 
+// A feature drawn later sits on top, so it wins the hit test over an outline that contains it.
+{
+  const square = (size, code) => ({
+    properties: { code },
+    geometry: { type: "Polygon", coordinates: [[[-size, -size], [size, -size], [size, size], [-size, size], [-size, -size]]] },
+  })
+  const layered = [square(10, "BIG"), square(1, "SMALL")]
+  assert.equal(model.countryAt(layered, 0, 0).code, "SMALL")
+  assert.equal(model.countryAt(layered, 5, 5).code, "BIG")
+  assert.equal(model.countryAt(layered, 20, 20), null)
+}
+
+// Small territories can be picked on both bundled maps, including those inside a coarse neighbour.
+{
+  const worldMap = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", "countries-world.json"), "utf8")).features
+  const places = { HK: [22.45, 114.18], SG: [1.35, 103.82], MT: [35.9, 14.45], RE: [-21.1, 55.5], MU: [-20.2, 57.5],
+    BB: [13.15, -59.55], GP: [16.2, -61.6], MQ: [14.65, -61.0], CV: [15.1, -23.6], CW: [12.18, -68.97], FR: [48.85, 2.35], CN: [35, 105] }
+  for (const [code, [latitude, longitude]] of Object.entries(places)) {
+    assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} on the detailed map`)
+    assert.equal(model.countryAt(worldMap, latitude, longitude)?.code, code, `${code} on the world map`)
+  }
+}
+
+// An enclave resolves to itself, not to the country around it.
+for (const [code, latitude, longitude] of [["VA", 41.902, 12.434], ["SM", 43.94, 12.46], ["LS", -29.5, 28.2]]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} on the detailed map`)
+}
+
+// A lifted polygon is drawn after every country, so a point in it belongs to its
+// own country even where a later country covers the same ground.
+{
+  const square = (code, longitude) => ({ properties: { code }, geometry: { type: "Polygon", coordinates: [[
+    [longitude - 3, -3], [longitude + 3, -3], [longitude + 3, 3], [longitude - 3, 3], [longitude - 3, -3]]] } })
+  const first = square("AA", 0)
+  first.geometry = { type: "MultiPolygon", coordinates: [first.geometry.coordinates, square("AA", 20).geometry.coordinates] }
+  const map = [first, square("BB", 20), square("CC", 0)]
+  assert.equal(model.countryAt(map, 0, 20).code, "BB")
+  first.properties.lifted = [1]
+  assert.equal(model.countryAt(map, 0, 20).code, "AA")
+  assert.equal(model.countryAt(map, 0, 0).code, "CC", "its other polygons keep their place")
+  assert.equal(model.countryAt(map, 0, 40), null)
+}
+
+// outline is drawn after it. Armenia and Azerbaijan each hold an exclave of the
+// other, so one of the two cannot be: the exclave of the first is listed as
+// lifted, and the globe draws it again after every country.
+for (const name of ["countries.json", "countries-world.json"]) {
+  const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
+  const outers = features.map(feature =>
+    (feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates).map(polygon => {
+      const xs = polygon[0].map(point => point[0]), ys = polygon[0].map(point => point[1])
+      return { ring: polygon[0], box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+    }))
+  const within = (inner, outer) => inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3]
+  const encloses = (a, { ring, box }) => outers[a].some(around => within(box, around.box)
+    && ring.every(([longitude, latitude]) => model.pointInPolygon(longitude, latitude, [around.ring])))
+  const order = []
+  features.forEach((feature, b) => features.forEach((other, a) => outers[b].forEach((polygon, index) => {
+    if (a !== b && encloses(a, polygon)) order.push([other.properties.code, feature.properties.code,
+      a < b || (feature.properties.lifted || []).includes(index)])
+  })))
+  for (const [outer, inner, drawnAfter] of order) assert.ok(drawnAfter, `${name}: ${inner} is drawn before ${outer} around it`)
+  for (const pair of name === "countries.json" ? ["IT VA", "IT SM", "ZA LS", "KG UZ", "KG TJ", "UZ TJ"] : ["IT VA", "IT SM", "ZA LS"])
+    assert.ok(order.some(([outer, inner]) => outer + " " + inner === pair), `${name}: ${pair} is checked`)
+}
+
 assert.equal(model.compactTags("jazz, soul, jazz", 2), "jazz · soul")
 assert.equal(model.cleanText("\u200f  Radio\u200b  Breza \u0007"), "Radio Breza")
 assert.equal(model.stationMeta({ countryCode: "DE", codec: "MP3", bitrate: 128 }), "DE · MP3 · 128 kbps")
@@ -302,6 +368,175 @@ assert.notDeepEqual(
   [estimatedStations[0].latitude, estimatedStations[0].longitude],
   [estimatedStations[1].latitude, estimatedStations[1].longitude]
 )
+
+// Coordinates far out at sea, nowhere near the listed country, are not believed.
+const otherLand = {
+  properties: { code: "YY", name: "Otherland" },
+  geometry: {
+    type: "Polygon",
+    coordinates: [[[100, -10], [110, -10], [110, 0], [100, 0], [100, -10]]]
+  }
+}
+const strandedCountries = [estimatedCountries[0], otherLand]
+const placed = model.mergeGeoStations([], [
+  { uuid: "at-sea", countryCode: "ZZ", latitude: 18.8, longitude: -38.9 },
+  { uuid: "offshore", countryCode: "ZZ", latitude: 19, longitude: 9 },
+  { uuid: "abroad", countryCode: "ZZ", latitude: -5, longitude: 105 },
+  { uuid: "home", countryCode: "ZZ", latitude: 25, longitude: 15 },
+  { uuid: "unmapped", countryCode: "QQ", latitude: 18.8, longitude: -38.9 },
+  { uuid: "uncoded", latitude: 18.8, longitude: -38.9 }
+], strandedCountries)
+const placedAt = Object.fromEntries(
+  Array.from(placed, station => [station.uuid, station])
+)
+assert.equal(placed.length, 6)
+assert.equal(placedAt["at-sea"].estimatedLocation, true)
+assert.equal(placedAt["at-sea"].latitude >= 20 && placedAt["at-sea"].latitude <= 30, true)
+assert.equal(placedAt["at-sea"].longitude >= 10 && placedAt["at-sea"].longitude <= 20, true)
+for (const uuid of ["offshore", "abroad", "home", "unmapped", "uncoded"]) {
+  assert.equal(placedAt[uuid].estimatedLocation, undefined, uuid)
+}
+assert.deepEqual([placedAt.offshore.latitude, placedAt.offshore.longitude], [19, 9])
+assert.deepEqual([placedAt.abroad.latitude, placedAt.abroad.longitude], [-5, 105])
+
+// The listing that prompted this: marked Germany, placed in the mid-Atlantic.
+const strandedGerman = model.mergeGeoStations([], [
+  { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982 },
+  { uuid: "azores", countryCode: "PT", latitude: 37.78, longitude: -25.5 },
+  { uuid: "madeira", countryCode: "PT", latitude: 32.65, longitude: -16.91 }
+], countries)
+assert.equal(strandedGerman[0].estimatedLocation, true)
+assert.equal(model.countryAt(countries, strandedGerman[0].latitude, strandedGerman[0].longitude).code, "DE")
+assert.equal(strandedGerman[1].estimatedLocation, undefined)
+assert.equal(strandedGerman[2].estimatedLocation, undefined)
+
+// A station on a remote island of its country stays where it is listed: the
+// map has a shape for each of these, so the dot is on land the map knows. A dot
+// that radio-place found among the towns of its country is left where it is
+// whatever the map says.
+{
+  const islands = [
+    { uuid: "easter-island", countryCode: "CL", latitude: -27.1497, longitude: -109.4249 },
+    { uuid: "guam", countryCode: "US", latitude: 13.4757, longitude: 144.7489 },
+    { uuid: "saipan", countryCode: "US", latitude: 15.185, longitude: 145.7467 },
+    { uuid: "pago-pago", countryCode: "US", latitude: -14.2781, longitude: -170.7025 },
+    { uuid: "diego-garcia", countryCode: "GB", latitude: -7.3133, longitude: 72.4111 },
+    { uuid: "bermuda", countryCode: "GB", latitude: 32.2949, longitude: -64.7814 }
+  ]
+  const checked = model.mergeGeoStations([], islands.map(row => Object.assign({ locationChecked: true }, row)), countries)
+  for (let i = 0; i < islands.length; i++) {
+    assert.equal(checked[i].estimatedLocation, undefined, islands[i].uuid)
+    assert.deepEqual([checked[i].latitude, checked[i].longitude], [islands[i].latitude, islands[i].longitude])
+  }
+  const unmarked = model.mergeGeoStations([], islands, countries)
+  for (let i = 0; i < islands.length; i++) {
+    assert.equal(unmarked[i].estimatedLocation, undefined, islands[i].uuid + ", unmarked")
+    assert.deepEqual([unmarked[i].latitude, unmarked[i].longitude], [islands[i].latitude, islands[i].longitude])
+    assert.equal(model.strandedLocation(countries, islands[i].countryCode, islands[i].latitude, islands[i].longitude),
+      false, islands[i].uuid + " is on the map")
+  }
+  // Without those shapes the same dots count as stranded, and only the mark
+  // keeps them. Where the island is part of its country's own shape, taking it
+  // away takes the country too, and there is nowhere to move the dot to.
+  const mainland = countries.filter(feature => islands.every(row =>
+    model.countryAt([feature], row.latitude, row.longitude) === null))
+  // Pago Pago is left out as well: independent Samoa is a short way off, and a
+  // dot that near to any land is not moved.
+  const apart = islands.filter(row => model.countryCentre(mainland, row.countryCode) !== null
+    && row.uuid !== "pago-pago")
+  assert.ok(apart.length >= 3, "islands with a shape of their own")
+  const bare = model.mergeGeoStations([], apart, mainland)
+  const kept = model.mergeGeoStations([], apart.map(row => Object.assign({ locationChecked: true }, row)), mainland)
+  for (let i = 0; i < apart.length; i++) {
+    assert.equal(bare[i].estimatedLocation, true, apart[i].uuid + ", on a map without it")
+    assert.equal(kept[i].estimatedLocation, undefined, apart[i].uuid + ", marked, on a map without it")
+  }
+  const unproven = model.mergeGeoStations([], [
+    { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982,
+      locationChecked: "yes" }
+  ], countries)
+  assert.equal(unproven[0].estimatedLocation, true, "only true counts as checked")
+}
+
+// Playing a station turns the globe to its dot: a moved dot's new position, a
+// kept dot's listed one. A station with no listed point has none here.
+{
+  const moved = { uuid: "black-forest", countryCode: "DE", latitude: 18.812717856407776, longitude: -38.92186400853982 }
+  const dot = model.mergeGeoStations([], [moved], countries)[0]
+  const spot = model.mapLocation(moved, countries)
+  assert.deepEqual([spot.latitude, spot.longitude, spot.estimated], [dot.latitude, dot.longitude, true])
+  const kept = model.mapLocation({ uuid: "azores", countryCode: "PT", latitude: 37.78, longitude: -25.5 }, countries)
+  assert.deepEqual([kept.latitude, kept.longitude, kept.estimated], [37.78, -25.5, false])
+  const checked = model.mapLocation(Object.assign({ locationChecked: true }, moved), countries)
+  assert.deepEqual([checked.latitude, checked.longitude, checked.estimated], [moved.latitude, moved.longitude, false])
+  assert.equal(model.mapLocation({ uuid: "nowhere", countryCode: "QQ", latitude: null, longitude: null }, countries), null)
+}
+
+// The globe turns to where the dot is drawn, as plain numbers: also for a
+// station listed without a point, whose dot is placed inside its country.
+{
+  const unlisted = { uuid: "no-point", countryCode: "DE", latitude: null, longitude: null }
+  const dot = model.mergeGeoStations([], [unlisted], countries)[0]
+  assert.equal(dot.estimatedLocation, true)
+  const focus = model.focusLocation(unlisted, countries)
+  assert.deepEqual([focus.latitude, focus.longitude], [dot.latitude, dot.longitude])
+  const listed = model.focusLocation({ uuid: "azores", countryCode: "PT", latitude: "37.78", longitude: "-25.5" }, countries)
+  assert.deepEqual([listed.latitude, listed.longitude], [37.78, -25.5])
+  assert.equal(model.focusLocation({ uuid: "nowhere", countryCode: "QQ", latitude: null, longitude: null }, countries), null)
+  assert.equal(model.focusLocation({ uuid: "garbled", countryCode: "QQ", latitude: "north", longitude: 3 }, countries), null)
+}
+
+// Remembered answers are dropped once there are too many of them, so a panel
+// left open through many searches does not keep every point it ever judged.
+{
+  const island = [{
+    properties: { code: "WW", name: "Small Island" },
+    geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }
+  }]
+  for (let i = 0; i < 25000; i++) model.strandedLocation(island, "WW", -60 + i / 1000, 150)
+  assert.ok(Object.keys(model.strandedResults).length <= 20000)
+  assert.equal(model.strandedLocation(island, "WW", -60, 150), true)
+  assert.equal(model.strandedLocation(island, "WW", 0.5, 0.4), false)
+}
+
+// The coast is its edges, not only its corners: a point 234 km from the middle
+// of a long edge, but more than 300 km from every corner, is near the coast.
+{
+  const longEdge = {
+    properties: { code: "WW", name: "Long Edge Island" },
+    geometry: { type: "Polygon", coordinates: [[[-60, -40], [-50, -40], [-55, -41], [-60, -40]]] }
+  }
+  const nearEdge = model.mergeGeoStations([], [
+    { uuid: "near-edge", countryCode: "ZZ", latitude: -38, longitude: -55 },
+    { uuid: "far-from-edge", countryCode: "ZZ", latitude: -36, longitude: -55 }
+  ], [estimatedCountries[0], longEdge])
+  assert.equal(nearEdge[0].estimatedLocation, undefined, "within 300 km of an edge")
+  assert.deepEqual([nearEdge[0].latitude, nearEdge[0].longitude], [-38, -55])
+  assert.equal(nearEdge[1].estimatedLocation, true, "more than 300 km from every edge")
+}
+
+// Russia's bounding box spans every longitude, so it says nothing about how
+// near a point is. Countries across the antimeridian keep nearby points.
+{
+  const across = model.mergeGeoStations([], [
+    { uuid: "somali-coast", countryCode: "DE", latitude: 2.1, longitude: 49.4 },
+    { uuid: "north-pacific", countryCode: "RU", latitude: 45, longitude: -150 },
+    { uuid: "equatorial-pacific", countryCode: "US", latitude: 0, longitude: -140 },
+    { uuid: "vanua-levu", countryCode: "FJ", latitude: -16.6, longitude: -179.95 },
+    { uuid: "lau", countryCode: "FJ", latitude: -18, longitude: -175 },
+    { uuid: "bering-sea", countryCode: "RU", latitude: 60, longitude: 179 },
+    { uuid: "aleutians", countryCode: "US", latitude: 52, longitude: 178.5 },
+    { uuid: "midway", countryCode: "US", latitude: 20, longitude: -175 }
+  ], countries)
+  const acrossAt = Object.fromEntries(Array.from(across, station => [station.uuid, station]))
+  for (const uuid of ["north-pacific", "equatorial-pacific"]) {
+    assert.equal(acrossAt[uuid].estimatedLocation, true, uuid)
+    assert.equal(model.countryAt(countries, acrossAt[uuid].latitude, acrossAt[uuid].longitude)?.code,
+      acrossAt[uuid].countryCode, uuid)
+  }
+  for (const uuid of ["somali-coast", "vanua-levu", "lau", "bering-sea", "aleutians", "midway"])
+    assert.equal(acrossAt[uuid].estimatedLocation, undefined, uuid)
+}
 assert.deepEqual(
   Array.from(model.mergeGeoStations([], missingLocations, estimatedCountries), station => [station.latitude, station.longitude]),
   Array.from(estimatedStations, station => [station.latitude, station.longitude])
@@ -456,6 +691,22 @@ function project(world, v) {
 }
 
 // On the real maps, every skipped ring is off screen, and no ring that crosses the limb is skipped.
+// A country's smaller islands survive simplification on the detailed map.
+for (const [code, latitude, longitude] of [
+  ["PT", 32.75, -16.95], ["PT", 37.78, -25.5], ["ES", 38.98, 1.43],
+  ["GB", 60.3, -1.3], ["DK", 55.12, 14.9]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${code} island at ${latitude},${longitude}`)
+}
+
+// Simplifying must not push coastal cities into the sea.
+for (const [code, latitude, longitude, city] of [
+  ["US", 40.65, -73.95, "Brooklyn"], ["US", 40.68, -73.84, "Queens"], ["SN", 14.71, -17.45, "Dakar"],
+  ["TR", 41.02, 28.96, "Istanbul"], ["BR", -12.95, -38.45, "Salvador"], ["GN", 9.56, -13.65, "Conakry"]
+]) {
+  assert.equal(model.countryAt(countries, latitude, longitude)?.code, code, `${city} is on land`)
+}
+
 for (const name of ["countries.json", "countries-world.json"]) {
   const features = JSON.parse(fs.readFileSync(path.join(testDir, "..", "assets", name), "utf8")).features
   const rings = []
