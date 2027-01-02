@@ -19,6 +19,7 @@ function session() {
     worldStationLimit: 5000,
     worldExpansionMisses: 0,
     savedMode: false,
+    savedStationsLoaded: true,
     worldStations: [{ uuid: "first" }],
     mode: "world",
     RadioModel: model,

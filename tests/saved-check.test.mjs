@@ -126,8 +126,9 @@ const cases = {
     assert.deepEqual(run.down(), [b.uuid], "A station that plays again loses its mark")
   },
   "reopening the window on a saved list checks it again"() {
-    const [a] = range(0, 1)
-    const run = session({ favorites: [a] })
+    const [a, b] = range(0, 2)
+    const favorites = [a]
+    const run = session({ favorites })
     run.open("favorites")
     run.finish([down(a)])
     run.context.openWindow("{}")
@@ -136,10 +137,23 @@ const cases = {
     assert.equal(run.lookups.length, 2)
     run.finish([a])
     assert.deepEqual(run.down(), [])
+    // A click before the stations are read must not use up the check.
+    favorites.push(b)
+    run.context.openWindow("{}")
+    run.open("favorites")
+    assert.equal(run.lookups.length, 2)
+    run.load()
+    assert.deepEqual(run.lookups[2], ids([a, b]), "Ask about what was just read")
+    run.finish([])
+    // When they cannot be read, the ones already shown are checked.
+    run.context.openWindow("{}")
+    run.context.stateLoaded(1)
+    assert.equal(run.lookups.length, 4)
+    run.finish([])
     run.context.mode = "world"
     run.context.openWindow("{}")
     run.load()
-    assert.equal(run.lookups.length, 2, "Nothing to check for the other lists")
+    assert.equal(run.lookups.length, 4, "Nothing to check for the other lists")
   },
 }
 

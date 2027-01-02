@@ -262,7 +262,8 @@ Item {
     }
     panel.visible = true
     fetchError = ""
-    // A saved list that is still shown is checked again once it is read.
+    // The saved stations are read again; a list of them still shown is then checked.
+    savedStationsLoaded = false
     if (savedMode) savedCheckWaiting = true
     loadState()
     if (payload.action === "random") {
@@ -1463,8 +1464,6 @@ Item {
           root.applyLocalState(output)
           if (mutationError && !root.localError) root.localError = mutationError
           root.refreshLocalSelection()
-          root.savedStationsLoaded = true
-          if (root.savedCheckWaiting) root.checkSavedStations()
         } else {
           if (root.localError === "Favorite could not be updated") root.localError = ""
           root.localReloadPending = true
@@ -1472,6 +1471,10 @@ Item {
       } else {
         root.localError = stateProcess.action === "favorite"
           ? "Favorite could not be updated" : "Saved stations could not be loaded"
+      }
+      if (stateProcess.action === "get") {
+        root.savedStationsLoaded = true
+        if (root.savedCheckWaiting) root.checkSavedStations()
       }
 
       if (root.pendingFavoriteRequests.length > 0) {
